@@ -1,9 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentIdentificationMode } from "@t3tools/contracts";
-import { useId } from "react";
+import { type CSSProperties, useId } from "react";
 
 import { APP_STAGE_LABEL } from "../branding";
 import { resolveServerBackedAppStageLabel } from "../branding.logic";
+import type { CustomSidebarBackdrop } from "../sidebarBackdropStore";
 import { primaryServerConfigAtom } from "../state/server";
 
 export type SidebarStageBackdropVariant = "nightly" | "dev";
@@ -51,22 +52,92 @@ export function useSidebarStageBackdropVariant(
   return resolveSidebarStageBackdropVariant(useEnvironmentStageLabel(), mode);
 }
 
-export function SidebarStageBackdrop({ variant }: { variant: SidebarStageBackdropVariant }) {
+export function CustomBackdropLayer({
+  backdrop,
+  compact = false,
+  onError,
+  onLoad,
+}: {
+  backdrop: CustomSidebarBackdrop;
+  compact?: boolean;
+  onError?: () => void;
+  onLoad?: () => void;
+}) {
+  const effectiveScale = backdrop.scale / 100 + (backdrop.blur > 0 ? backdrop.blur * 0.02 : 0);
+  const style: CSSProperties = {
+    objectPosition: `${backdrop.positionX}% ${backdrop.positionY}%`,
+    opacity: backdrop.opacity / 100,
+    transform: effectiveScale > 1 ? `scale(${effectiveScale})` : undefined,
+    transformOrigin: `${backdrop.positionX}% ${backdrop.positionY}%`,
+    filter: backdrop.blur > 0 ? `blur(${backdrop.blur}px)` : undefined,
+  };
+  return (
+    <>
+      <img
+        alt=""
+        className="h-full w-full object-cover"
+        data-stage-art="custom"
+        draggable={false}
+        onError={onError}
+        onLoad={onLoad}
+        src={backdrop.src}
+        style={style}
+      />
+      <div
+        aria-hidden
+        className={
+          compact
+            ? "pointer-events-none absolute inset-0 bg-black/25"
+            : "pointer-events-none absolute inset-0 bg-gradient-to-b from-black/30 via-black/8 to-transparent"
+        }
+      />
+    </>
+  );
+}
+
+export function SidebarStageBackdrop({
+  variant,
+  customBackdrop = null,
+  fullBleed = false,
+}: {
+  variant: SidebarStageBackdropVariant | null;
+  customBackdrop?: CustomSidebarBackdrop | null;
+  fullBleed?: boolean;
+}) {
+  if (!customBackdrop && !variant) return null;
   return (
     <div
       aria-hidden
-      className="sidebar-stage-backdrop pointer-events-none absolute inset-x-0 top-0 z-0 h-20 select-none overflow-hidden"
+      className={
+        fullBleed
+          ? "pointer-events-none absolute inset-0 z-0 select-none overflow-hidden"
+          : "sidebar-stage-backdrop pointer-events-none absolute inset-x-0 top-0 z-0 h-20 select-none overflow-hidden"
+      }
     >
-      <StageBackdropArt variant={variant} />
+      {customBackdrop ? (
+        <CustomBackdropLayer backdrop={customBackdrop} />
+      ) : variant ? (
+        <StageBackdropArt variant={variant} />
+      ) : null}
     </div>
   );
 }
 
-function StageBackdropArt({ variant }: { variant: SidebarStageBackdropVariant }) {
+export function StageBackdropArt({ variant }: { variant: SidebarStageBackdropVariant }) {
   return variant === "nightly" ? <NightlySkyArt /> : <DevBlueprintArt />;
 }
 
-export function StageBackdropButtonArt({ variant }: { variant: SidebarStageBackdropVariant }) {
+export function StageBackdropButtonArt({
+  variant,
+  customBackdrop = null,
+}: {
+  variant: SidebarStageBackdropVariant | null;
+  customBackdrop?: CustomSidebarBackdrop | null;
+}) {
+  if (customBackdrop) {
+    return <CustomBackdropLayer backdrop={customBackdrop} compact />;
+  }
+  if (!variant) return null;
   return variant === "nightly" ? <NightlySkyArt compact /> : <DevBlueprintArt compact />;
 }
 

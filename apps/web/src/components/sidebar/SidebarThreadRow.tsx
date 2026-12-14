@@ -1832,8 +1832,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     const outline = variant === "outline";
     const multiline = variant === "folder-multiline" || outline;
     const inFolder = variant === "folder" || multiline;
-    // content-visibility clips a box's contents to that box, and an outline row's connector crosses
-    // the 1px gap above the row. So an outline row skips its surface, not the whole item. The hint
+    const folderTree = !outline && inFolder;
+    const hasTreeRail = outline || folderTree;
+    // content-visibility clips a box's contents to that box, and tree connectors cross
+    // the 1px gap above the row. So tree rows skip their surface, not the whole item. The hint
     // sizes the content box, so the surface's hint leaves out its own block padding.
     const skipOffscreenClassName = cn(
       "[content-visibility:auto]",
@@ -1861,12 +1863,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {...(fileDropHandlers ?? {})}
         className={cn(
           "list-none",
-          !outline && skipOffscreenClassName,
+          !hasTreeRail && skipOffscreenClassName,
           sortable?.isDragging && "relative z-20",
           props.followsGroupDrag && "z-20 bg-sidebar",
           // A dragged row sits at the depth the drop gives it.
-          (props.dragInGroup ?? outline) && "ps-5",
-          outline && "relative",
+          folderTree ? "ps-7" : (props.dragInGroup ?? outline) && "ps-5",
+          hasTreeRail && "relative",
           // A thread dragged on its own can land in another group, so it drops its tint.
           outline &&
             props.groupTint &&
@@ -1878,14 +1880,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ),
         )}
       >
-        {outline && props.dragInGroup !== false ? (
+        {(outline && props.dragInGroup !== false) || folderTree ? (
           // One opacity group: the rail and the branch share pixels where they meet, and two
           // translucent lines add up there. It ends at the row surface.
           <span
             aria-hidden
             className={cn(
-              "pointer-events-none absolute start-3 -top-px bottom-0 w-2",
-              "text-sidebar-foreground",
+              "pointer-events-none absolute -top-px bottom-0 w-2 text-sidebar-foreground",
+              folderTree ? "start-4.5" : "start-3",
               props.activeGroup ? "opacity-40" : "opacity-20",
             )}
           >
@@ -1918,12 +1920,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               aria-busy={isRegeneratingTitle || undefined}
               className={cn(
                 rowSurfaceClassName,
-                outline && skipOffscreenClassName,
+                hasTreeRail && skipOffscreenClassName,
                 multiline
                   ? "flex flex-col justify-center px-2.5 py-1.5"
                   : "flex h-9 items-center gap-2.5 px-2.5",
-                // Lines titles up with the folder name, past its chevron and icon.
-                outline ? "ps-3" : inFolder && "ps-9",
+                outline && "ps-3",
               )}
               onClick={handleClick}
               onPointerEnter={intentPrefetch.onPointerEnter}

@@ -5,6 +5,15 @@ import { NotificationSettings } from "./NotificationSettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import {
+  clearCustomSidebarBackdrop,
+  useSavedCustomSidebarBackdrop,
+} from "../../sidebarBackdropStore";
+import {
+  DEFAULT_SIDEBAR_LAYOUT_STYLE,
+  resetSidebarLayoutStyle,
+  useSidebarLayoutStyle,
+} from "../../sidebarLayoutStyleStore";
+import {
   DEFAULT_RESIZE_IMAGE_ATTACHMENTS,
   useResizeImageAttachments,
 } from "../../hooks/useResizeImageAttachments";
@@ -521,6 +530,8 @@ export function useSettingsRestore(onRestored?: () => void) {
   const gt = useGT();
   const [hiddenNavigationEntries, setHiddenNavigationEntries] = useHiddenNavigationEntries();
   const [resizeImageAttachments, setResizeImageAttachments] = useResizeImageAttachments();
+  const savedCustomSidebarBackdrop = useSavedCustomSidebarBackdrop();
+  const sidebarLayoutStyle = useSidebarLayoutStyle();
   const {
     theme,
     setTheme,
@@ -568,6 +579,8 @@ export function useSettingsRestore(onRestored?: () => void) {
     DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode
       ? [gt`Environment identification`]
       : []),
+    ...(savedCustomSidebarBackdrop !== null ? [gt`Sidebar header image`] : []),
+    ...(sidebarLayoutStyle !== DEFAULT_SIDEBAR_LAYOUT_STYLE ? [gt`Sidebar style`] : []),
     ...(settings.language !== DEFAULT_UNIFIED_SETTINGS.language ? [gt`Language`] : []),
     ...(settings.usageLimitsShowUsed ? [gt`Show usage consumed`] : []),
     ...(settings.timestampFormat !== DEFAULT_UNIFIED_SETTINGS.timestampFormat
@@ -846,6 +859,8 @@ export function useSettingsRestore(onRestored?: () => void) {
     });
     setHiddenNavigationEntries([]);
     setResizeImageAttachments(DEFAULT_RESIZE_IMAGE_ATTACHMENTS);
+    clearCustomSidebarBackdrop();
+    resetSidebarLayoutStyle();
     onRestored?.();
   };
 

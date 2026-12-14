@@ -1387,6 +1387,19 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+/* Floating two-card sidebar: lift cards subtly above the canvas so gaps and corners read clearly. */
+[data-app-sidebar][data-variant="cards"] {
+  --sidebar: color-mix(in srgb, var(--color-zinc-100) 65%, var(--color-white));
+  --sidebar-border: var(--color-zinc-200);
+  --sidebar-stage-fade: var(--sidebar);
+
+  @variant dark {
+    --sidebar: color-mix(in srgb, var(--color-neutral-950) 93%, var(--color-white));
+    --sidebar-border: rgb(255 255 255 / 10%);
+    --sidebar-stage-fade: var(--sidebar);
+  }
+}
+
 /* Modified files get a muted blue so added and deleted files lead. Built from the info token,
    which themes do not override, so it stays blue in every theme. */
 :root {
@@ -1687,6 +1700,19 @@ html[data-theme-id] [data-app-sidebar] {
   @variant dark {
     border-color: color-mix(in srgb, var(--contrast-sidebar-foreground) 8%, transparent);
   }
+}
+
+html[data-theme-id] [data-app-sidebar][data-variant="cards"] {
+  --sidebar: color-mix(in oklab, var(--app-theme-sidebar) 92%, var(--app-theme-surface-raised));
+  --sidebar-control-surface: color-mix(
+    in srgb,
+    var(--app-theme-sidebar-foreground) 6%,
+    transparent
+  );
+  --sidebar-row-hover: color-mix(in srgb, var(--app-theme-sidebar-foreground) 7%, transparent);
+  --sidebar-row-active: color-mix(in srgb, var(--app-theme-sidebar-foreground) 12%, transparent);
+  --sidebar-row-selected: color-mix(in srgb, var(--app-theme-sidebar-foreground) 10%, transparent);
+  --sidebar-stage-fade: var(--sidebar);
 }
 
 /* T3 Chat's panel divider is deliberately pink, and its resize affordance

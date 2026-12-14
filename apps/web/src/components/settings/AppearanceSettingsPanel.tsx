@@ -1,6 +1,7 @@
+import { ImageIcon } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useState } from "react";
-import { msg, useGT, useMessages, type Msg } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import {
   DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
   DEFAULT_UNIFIED_SETTINGS,
@@ -16,14 +17,30 @@ import {
   MIN_PANEL_ANIMATION_DURATION_MS,
 } from "@t3tools/contracts/settings";
 import {
+  CustomBackdropLayer,
   resolveSidebarStageBackdropVariant,
+  StageBackdropArt,
   type SidebarStageBackdropVariant,
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
+import {
+  clearCustomSidebarBackdrop,
+  openSidebarBackdropDialog,
+  useCustomSidebarBackdrop,
+  useSavedCustomSidebarBackdrop,
+} from "../../sidebarBackdropStore";
+import {
+  DEFAULT_SIDEBAR_LAYOUT_STYLE,
+  resetSidebarLayoutStyle,
+  setSidebarLayoutStyle,
+  useSidebarLayoutStyle,
+  type SidebarLayoutStyle,
+} from "../../sidebarLayoutStyleStore";
 import { useCustomThemes } from "../../hooks/useCustomThemes";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { ThemeLibrary } from "./ThemeSettings";
@@ -93,6 +110,11 @@ const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string | Msg> = {
   bars: msg({ context: "show effort as bars" })`Bars`,
 };
 
+const SIDEBAR_LAYOUT_STYLE_LABELS: Record<SidebarLayoutStyle, string | Msg> = {
+  cards: msg({ context: "sidebar layout style" })`Cards`,
+  classic: msg({ context: "sidebar layout style" })`Classic`,
+};
+
 export function AppearanceSettingsPanel() {
   const searchableSetting = useSearchableSetting();
   const {
@@ -121,6 +143,13 @@ export function AppearanceSettingsPanel() {
     )?.[1] ?? ENVIRONMENT_IDENTIFICATION_LABELS[settings.environmentIdentificationMode],
   );
   const effectiveEnvironmentIdentificationMode = useEnvironmentIdentificationMode();
+  const effectiveStageBackdropVariant = resolveSidebarStageBackdropVariant(
+    environmentStageLabel,
+    effectiveEnvironmentIdentificationMode,
+  );
+  const customSidebarBackdrop = useCustomSidebarBackdrop();
+  const savedCustomSidebarBackdrop = useSavedCustomSidebarBackdrop();
+  const sidebarLayoutStyle = useSidebarLayoutStyle();
   const themeHidesEnvironmentArtwork =
     effectiveEnvironmentIdentificationMode === "pill" &&
     resolveSidebarStageBackdropVariant(
@@ -344,6 +373,73 @@ export function AppearanceSettingsPanel() {
         />
         <ThreadDetailsItemsRow />
         <SidebarRowLayoutRow />
+        <SettingsRow
+          {...searchableSetting("sidebar-layout-style")}
+          description={gt`Display the left sidebar as two floating cards (header, search, and pinned or working threads on top) or as one classic panel.`}
+          resetAction={
+            sidebarLayoutStyle !== DEFAULT_SIDEBAR_LAYOUT_STYLE ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset sidebar style to default`}
+                onClick={resetSidebarLayoutStyle}
+              />
+            ) : null
+          }
+          control={
+            <div className="w-full sm:w-40">
+              <Select
+                value={sidebarLayoutStyle}
+                onValueChange={(value) => {
+                  if (value === "cards" || value === "classic") {
+                    setSidebarLayoutStyle(value);
+                  }
+                }}
+              >
+                <SelectTrigger size="sm" className="w-full min-w-0" aria-label={gt`Sidebar style`}>
+                  <SelectValue>{m(SIDEBAR_LAYOUT_STYLE_LABELS[sidebarLayoutStyle])}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  <SelectItem value="cards">{gt`Cards (default)`}</SelectItem>
+                  <SelectItem value="classic">{m(SIDEBAR_LAYOUT_STYLE_LABELS.classic)}</SelectItem>
+                </SelectPopup>
+              </Select>
+            </div>
+          }
+        />
+        <SettingsRow
+          {...searchableSetting("sidebar-header-image")}
+          description={gt`Set a custom banner image behind the sidebar header, replacing the default channel artwork.`}
+          resetAction={
+            savedCustomSidebarBackdrop !== null ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset sidebar header image to default`}
+                onClick={() => {
+                  clearCustomSidebarBackdrop();
+                }}
+              />
+            ) : null
+          }
+          control={
+            <div className="flex items-center gap-2.5">
+              <div
+                aria-hidden
+                className="relative h-8 w-20 shrink-0 overflow-hidden rounded-md border border-border/80 bg-sidebar"
+              >
+                {customSidebarBackdrop ? (
+                  <CustomBackdropLayer backdrop={customSidebarBackdrop} />
+                ) : effectiveStageBackdropVariant ? (
+                  <StageBackdropArt variant={effectiveStageBackdropVariant} />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center text-muted-foreground/50">
+                    <ImageIcon className="size-3.5" />
+                  </div>
+                )}
+              </div>
+              <Button onClick={openSidebarBackdropDialog} size="sm" variant="outline">
+                <T>Customize…</T>
+              </Button>
+            </div>
+          }
+        />
         <SettingsRow
           {...searchableSetting("effort-display")}
           description={gt`Show reasoning effort in the composer as its name, such as High, or as bars.`}

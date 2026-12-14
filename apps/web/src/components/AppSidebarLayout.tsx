@@ -47,6 +47,8 @@ import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
 import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
+import { useCustomSidebarBackdrop } from "../sidebarBackdropStore";
+import { useSidebarLayoutStyle } from "../sidebarLayoutStyleStore";
 import {
   clampThreadSidebarWidth,
   resolveInitialThreadSidebarWidth,
@@ -328,6 +330,8 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const isSidebarVisible = useSidebarVisibility();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
+  const customBackdrop = useCustomSidebarBackdrop();
+  const hasStageBackdrop = customBackdrop !== null || stageBackdropVariant !== null;
   const shortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
     context: { usagePageOpen },
   });
@@ -400,10 +404,10 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
         <SharedTooltipTrigger
           render={
             <SidebarTrigger
-              variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
+              variant={isSidebarVisible && hasStageBackdrop ? "media-navigation" : "ghost"}
               className={cn(
                 "pointer-events-auto",
-                isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
+                isSidebarVisible && hasStageBackdrop && "relative top-auto translate-y-0",
               )}
               aria-label={gt`Toggle main sidebar`}
             />
@@ -444,6 +448,8 @@ export function AppSidebarLayout({
   );
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
   const isMacosDesktop = isElectron && isMacPlatform(navigator.platform);
+  const sidebarLayoutStyle = useSidebarLayoutStyle();
+  const isCardsLayout = sidebarLayoutStyle === "cards";
   const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
   // A clamped drag may not change width, so viewport changes need a separate subscription.
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
@@ -466,7 +472,12 @@ export function AppSidebarLayout({
   const windowControlsInsetStyle = (
     isMacosDesktop && !isWindowFullscreen
       ? { "--workspace-controls-left": MACOS_TRAFFIC_LIGHTS_LEFT_INSET }
-      : {}
+      : isCardsLayout
+        ? {
+            "--workspace-controls-left":
+              "calc(env(safe-area-inset-left) + var(--workspace-controls-left-inset) + 4px)",
+          }
+        : {}
   ) as CSSProperties;
   const sidebarProviderStyle = {
     "--sidebar-width": `${clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
@@ -484,9 +495,14 @@ export function AppSidebarLayout({
       >
         {showSidebar ? (
           <>
-            <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
+            <SidebarBrandWidthProbe
+              cardsLayout={isCardsLayout}
+              isElectron={isElectron}
+              onWidthChange={setBrandWidth}
+            />
             <Sidebar
               side="left"
+              variant={isCardsLayout ? "cards" : "sidebar"}
               collapsible="offcanvas"
               data-app-sidebar=""
               {...sidebarArea}

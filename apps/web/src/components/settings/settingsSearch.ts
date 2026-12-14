@@ -439,6 +439,20 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "sidebar-layout-style",
+    title: msg("Sidebar style"),
+    to: "/settings/appearance",
+    searchTerms: [msg("sidebar style layout cards floating islands split classic pinned working")],
+  },
+  {
+    id: "sidebar-header-image",
+    title: msg("Sidebar header image"),
+    to: "/settings/appearance",
+    searchTerms: [
+      msg("sidebar header backdrop banner image artwork background photo picture cover custom"),
+    ],
+  },
+  {
     id: "effort-display",
     title: msg("Effort display"),
     to: "/settings/appearance",
