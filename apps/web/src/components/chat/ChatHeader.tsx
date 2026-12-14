@@ -16,7 +16,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, NetworkIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -28,6 +28,7 @@ import {
 import { flushSync } from "react-dom";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
 import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
@@ -68,6 +69,8 @@ interface ChatHeaderProps {
   onNewThreadInProject?: (() => void) | undefined;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  onOpenAgentGraph?: (() => void) | undefined;
+  hasActiveSubagents?: boolean | undefined;
 }
 
 function resolveRenameCommit(input: {
@@ -93,6 +96,8 @@ export const ChatHeader = memo(function ChatHeader({
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
+  onOpenAgentGraph,
+  hasActiveSubagents,
 }: ChatHeaderProps) {
   const gt = useGT();
   const projects = useProjects();
@@ -448,6 +453,30 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {onOpenAgentGraph ? (
+        <div className="shrink-0 [-webkit-app-region:no-drag]">
+          <SharedTooltipTrigger
+            render={
+              <Button
+                aria-label={gt`Open agent graph`}
+                size="xs"
+                variant="ghost"
+                onClick={onOpenAgentGraph}
+              />
+            }
+            label={gt`Open agent graph`}
+            side="bottom"
+          >
+            <NetworkIcon className="size-3.5" />
+            <span className="hidden sm:inline">
+              <T>Graph</T>
+            </span>
+            {hasActiveSubagents ? (
+              <span aria-hidden className="size-1.5 rounded-full bg-info" />
+            ) : null}
+          </SharedTooltipTrigger>
+        </div>
+      ) : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>
   );

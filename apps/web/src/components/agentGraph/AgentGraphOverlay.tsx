@@ -1,0 +1,733 @@
+import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { deriveThreadSubagentsOverview } from "@t3tools/client-runtime/state/thread-subagents";
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type OrchestrationV2ThreadProjection,
+  type ScopedThreadRef,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { useNavigate, useRouter } from "@tanstack/react-router";
+import { Atom } from "effect/reactivity";
+import { part, plural, T, useGT, useMessages } from "gt-react";
+import {
+  ArrowLeftIcon,
+  Maximize2Icon,
+  MessageSquareIcon,
+  MinusIcon,
+  NetworkIcon,
+  PlusIcon,
+  RotateCcwIcon,
+  Rows3Icon,
+  Columns3Icon,
+} from "lucide-react";
+import { useEffect, useState } from "react";
+
+import { closeAgentGraph, useAgentGraphStore } from "../../agentGraphStore";
+import { isElectron } from "../../env";
+import { observeResize } from "../../lib/observeResize";
+import { cn } from "../../lib/utils";
+import {
+  useDescendantSubagentShells,
+  useHiddenThreadKeys,
+  useQuietThreadProjection,
+  useQuietThreadShell,
+  useQuietThreadShells,
+  useReopenedRemoteTasks,
+} from "../../state/entities";
+import { useEnvironment, useEnvironmentProviders } from "../../state/environments";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { useEnvironmentScope } from "../../state/session";
+import {
+  environmentThreadDetails,
+  threadEnvironment,
+  useEnvironmentThread,
+} from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { buildThreadRouteParams } from "../../threadRoutes";
+import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../../workspaceTitlebar";
+import { useOpenThreadFamily } from "../ThreadRouteView";
+import { resolvePanelSubagentStopTarget } from "../chat/threadSubagentsPanel.logic";
+import { Button } from "../ui/button";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { toastManager } from "../ui/toast";
+import { AgentGraphCanvas } from "./AgentGraphCanvas";
+import { AgentGraphMessageFeed } from "./AgentGraphMessageFeed";
+import {
+  buildAgentGraphModel,
+  collectAgentFamilyRoots,
+  computeFitAgentGraphViewport,
+  layoutAgentGraph,
+  resolveRootThreadIdFromShells,
+  type AgentGraphNode,
+} from "./agentGraph.logic";
+
+const MAX_LIVE_CHILD_SUBSCRIPTIONS = 12;
+
+const childProjectionsAtomFamily = Atom.family((key: string) =>
+  Atom.make((get) => {
+    const map = new Map<ThreadId, OrchestrationV2ThreadProjection>();
+    const separator = key.indexOf("|");
+    if (separator === -1) return map;
+    const environmentId = key.slice(0, separator) as EnvironmentId;
+    const idsRaw = key.slice(separator + 1);
+    if (!environmentId || !idsRaw) return map;
+    for (const rawId of idsRaw.split(",")) {
+      if (!rawId) continue;
+      const threadId = rawId as ThreadId;
+      const detail = get(
+        environmentThreadDetails.threadAtom(scopeThreadRef(environmentId, threadId)),
+      );
+      if (detail !== null) {
+        map.set(threadId, detail.projection);
+      }
+    }
+    return map;
+  }),
+);
+
+function ChildThreadLiveSubscriber({
+  environmentId,
+  threadId,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}) {
+  useEnvironmentThread(environmentId, threadId);
+  return null;
+}
+
+function AgentGraphRemoteNodeNavigator({
+  activeThreadRef,
+  targetNode,
+  onDone,
+}: {
+  readonly activeThreadRef: ScopedThreadRef;
+  readonly targetNode: AgentGraphNode;
+  readonly onDone: () => void;
+}) {
+  const navigate = useNavigate();
+  const remote = targetNode.remoteChild;
+  const targetEnv = useEnvironment(remote?.environmentId ?? null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- performs one-shot route navigation for a clicked remote subagent node
+  useEffect(() => {
+    if (!remote) {
+      onDone();
+      return;
+    }
+    const connected = targetEnv?.connection.phase === "connected";
+    closeAgentGraph();
+    if (connected) {
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(scopeThreadRef(remote.environmentId, remote.threadId)),
+      });
+    } else {
+      void navigate({
+        to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
+        params: {
+          viaEnvironmentId: activeThreadRef.environmentId,
+          linkedEnvironmentId: remote.environmentId,
+          linkedThreadId: remote.threadId,
+        },
+      });
+    }
+    onDone();
+  }, [activeThreadRef.environmentId, navigate, onDone, remote, targetEnv]);
+
+  return null;
+}
+
+function FocusedAgentGraphView({
+  rootRef,
+  familyOptions,
+  onSelectRoot,
+}: {
+  readonly rootRef: ScopedThreadRef;
+  readonly familyOptions: ReturnType<typeof collectAgentFamilyRoots>;
+  readonly onSelectRoot: (ref: ScopedThreadRef) => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const navigate = useNavigate();
+  const { environmentId, threadId: rootThreadId } = rootRef;
+
+  useOpenThreadFamily(rootRef, true);
+  useEnvironmentThread(environmentId, rootThreadId);
+
+  const rootStructure = useQuietThreadProjection(rootRef)?.projection ?? null;
+  const rootProjection =
+    useAtomValue(environmentThreadDetails.threadAtom(rootRef))?.projection ?? null;
+  const rootShell = useQuietThreadShell(rootRef)?.source ?? null;
+  const descendantShells = useDescendantSubagentShells(rootRef);
+  const providersByEnvironment = useEnvironmentProviders();
+  const hiddenKeys = useHiddenThreadKeys();
+  const reopenedRemoteTasks = useReopenedRemoteTasks(rootRef);
+  const orientation = useAgentGraphStore((state) => state.orientation);
+  const setOrientation = useAgentGraphStore((state) => state.setOrientation);
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canOperateWorkflow = useAtomValue(
+    orchestrationEnvironment.stopWorkflow.permissionAtom(environmentId),
+  );
+  const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn);
+  const stopWorkflowCommand = useAtomCommand(orchestrationEnvironment.stopWorkflow);
+
+  const overview = deriveThreadSubagentsOverview({
+    currentThreadId: rootThreadId,
+    projection: rootStructure,
+    shells: descendantShells,
+    reopenedRemoteTaskIds: reopenedRemoteTasks,
+    isThreadHidden: (targetId) => hiddenKeys.has(threadKey({ environmentId, threadId: targetId })),
+    resolve: m,
+  });
+
+  // Collect direct & descendant local child thread IDs to subscribe to live projections while open.
+  const subscribedChildIds: ThreadId[] = [];
+  const seenSubscribed = new Set<ThreadId>([rootThreadId]);
+  const addSubscribable = (id: ThreadId | null) => {
+    if (
+      id === null ||
+      seenSubscribed.has(id) ||
+      subscribedChildIds.length >= MAX_LIVE_CHILD_SUBSCRIPTIONS
+    ) {
+      return;
+    }
+    seenSubscribed.add(id);
+    subscribedChildIds.push(id);
+  };
+  for (const row of overview.rows) {
+    addSubscribable(row.childThreadId);
+    if (row.workflowGroup) {
+      for (const phase of row.workflowGroup.phases) {
+        for (const member of phase.members) {
+          addSubscribable(member.childThreadId as ThreadId | null);
+        }
+      }
+      for (const member of row.workflowGroup.unphasedMembers) {
+        addSubscribable(member.childThreadId as ThreadId | null);
+      }
+    }
+  }
+  const childProjectionKey = `${environmentId}|${subscribedChildIds.join(",")}`;
+  const childProjections = useAtomValue(childProjectionsAtomFamily(childProjectionKey));
+
+  const graphModel = buildAgentGraphModel({
+    environmentId,
+    rootThreadId,
+    rootShell,
+    rootProjection,
+    overview,
+    childProjections,
+    providers: providersByEnvironment.get(environmentId),
+    providersByEnvironment,
+    resolve: m,
+  });
+
+  const [canvasSize, setCanvasSize] = useState<{
+    readonly width: number;
+    readonly height: number;
+  } | null>(null);
+  const [manualViewport, setManualViewport] = useState<{
+    readonly zoom: number;
+    readonly pan: { readonly x: number; readonly y: number };
+  } | null>(null);
+  const [nodeOffsets, setNodeOffsets] = useState<
+    ReadonlyMap<string, { readonly x: number; readonly y: number }>
+  >(() => new Map());
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [showMessages, setShowMessages] = useState(true);
+  const [stoppingNodeId, setStoppingNodeId] = useState<string | null>(null);
+  const [pendingRemoteNode, setPendingRemoteNode] = useState<AgentGraphNode | null>(null);
+
+  const observeCanvasHost = (element: HTMLDivElement) =>
+    observeResize(element, ([entry]) => {
+      if (!entry) return;
+      const width = Math.round(entry.contentRect.width);
+      const height = Math.round(entry.contentRect.height);
+      if (width <= 0 || height <= 0) return;
+      setCanvasSize((prev) =>
+        prev !== null && prev.width === width && prev.height === height ? prev : { width, height },
+      );
+    });
+
+  const layout = layoutAgentGraph({
+    nodes: graphModel.nodes,
+    edges: graphModel.edges,
+    orientation,
+    offsets: nodeOffsets,
+    viewport: canvasSize,
+  });
+
+  const autoViewport = computeFitAgentGraphViewport({
+    bounds: layout.bounds,
+    viewport: canvasSize,
+  });
+  const zoom = manualViewport?.zoom ?? autoViewport.zoom;
+  const pan = manualViewport?.pan ?? autoViewport.pan;
+
+  const fitView = () => {
+    setManualViewport(null);
+  };
+
+  const adjustZoom = (delta: number) => {
+    setManualViewport((current) => {
+      const base = current ?? autoViewport;
+      const nextZoom = Math.min(1.8, Math.max(0.3, Math.round((base.zoom + delta) * 100) / 100));
+      if (!canvasSize || nextZoom === base.zoom) {
+        return { zoom: nextZoom, pan: base.pan };
+      }
+      const centerX = canvasSize.width / 2;
+      const centerY = canvasSize.height / 2;
+      const ratio = nextZoom / base.zoom;
+      return {
+        zoom: nextZoom,
+        pan: {
+          x: Math.round(centerX - (centerX - base.pan.x) * ratio),
+          y: Math.round(centerY - (centerY - base.pan.y) * ratio),
+        },
+      };
+    });
+  };
+
+  const handleNodeDrag = (nodeId: string, deltaX: number, deltaY: number) => {
+    setNodeOffsets((current) => {
+      const next = new Map(current);
+      const prev = next.get(nodeId) ?? { x: 0, y: 0 };
+      next.set(nodeId, { x: prev.x + deltaX, y: prev.y + deltaY });
+      return next;
+    });
+  };
+
+  const handleOpenNodeChat = (node: AgentGraphNode) => {
+    if (node.remoteChild !== null) {
+      setPendingRemoteNode(node);
+      return;
+    }
+    if (node.threadId !== null) {
+      closeAgentGraph();
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(scopeThreadRef(node.environmentId, node.threadId)),
+      });
+      return;
+    }
+    setSelectedEdgeId(null);
+    setSelectedNodeId(node.id);
+    setShowMessages(true);
+  };
+
+  const handleOpenNodeById = (nodeId: string) => {
+    const target = graphModel.nodes.find((entry) => entry.id === nodeId);
+    if (target) handleOpenNodeChat(target);
+  };
+
+  const resolveNodeStopTarget = (node: AgentGraphNode) => {
+    const row = node.overviewRow;
+    if (!row) return null;
+    return resolvePanelSubagentStopTarget({
+      subagent: row.rawSubagent ?? row.subagent,
+      childThreadId: row.childThreadId,
+      childThread: row.childShell,
+      active: row.active,
+      canOperate,
+      canOperateWorkflow,
+    });
+  };
+
+  const handleStopNode = async (node: AgentGraphNode) => {
+    if (stoppingNodeId !== null) return;
+    const target = resolveNodeStopTarget(node);
+    if (!target) return;
+    setStoppingNodeId(node.id);
+    const result =
+      target.kind === "workflow"
+        ? await stopWorkflowCommand({ environmentId, input: target.input })
+        : await interruptTurn({ environmentId, input: target.input });
+    setStoppingNodeId(null);
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title:
+          target.kind === "workflow" ? gt`Could not stop workflow` : gt`Could not stop subagent`,
+      });
+    }
+  };
+
+  const selectedFamilyKey = `${environmentId}:${rootThreadId}`;
+  const selectedFamilyOption = familyOptions.find(
+    (option) => `${option.environmentId}:${option.threadId}` === selectedFamilyKey,
+  );
+  const familyLabel =
+    selectedFamilyOption?.title ?? rootShell?.title ?? rootProjection?.thread.title ?? rootThreadId;
+  const hasManualOffsets = nodeOffsets.size > 0;
+
+  return (
+    <div
+      data-testid="agent-graph-overlay"
+      className="absolute inset-0 z-30 flex flex-col bg-background"
+    >
+      {subscribedChildIds.map((childId) => (
+        <ChildThreadLiveSubscriber key={childId} environmentId={environmentId} threadId={childId} />
+      ))}
+      {pendingRemoteNode !== null ? (
+        <AgentGraphRemoteNodeNavigator
+          activeThreadRef={rootRef}
+          targetNode={pendingRemoteNode}
+          onDone={() => setPendingRemoteNode(null)}
+        />
+      ) : null}
+
+      <header
+        className={cn(
+          "relative flex h-[var(--workspace-topbar-height)] shrink-0 items-center justify-between gap-2 border-b border-border/80 bg-background px-3 sm:px-4",
+          isElectron && "drag-region",
+          COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+        )}
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <Button aria-label={gt`Back to chat`} size="sm" variant="ghost" onClick={closeAgentGraph}>
+            <ArrowLeftIcon className="size-3.5" />
+            <T>Back</T>
+          </Button>
+          <span aria-hidden className="h-4 w-px bg-border" />
+          <div className="flex min-w-0 items-center gap-1.5">
+            <NetworkIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            {familyOptions.length > 1 ? (
+              <div className="w-48 sm:w-64">
+                <Select
+                  value={selectedFamilyKey}
+                  onValueChange={(value) => {
+                    const option = familyOptions.find(
+                      (entry) => `${entry.environmentId}:${entry.threadId}` === value,
+                    );
+                    if (option) {
+                      onSelectRoot(scopeThreadRef(option.environmentId, option.threadId));
+                    }
+                  }}
+                >
+                  <SelectTrigger
+                    aria-label={gt`Select agent tree`}
+                    className="w-full min-w-0"
+                    size="sm"
+                  >
+                    <SelectValue>{familyLabel}</SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="start" alignItemWithTrigger={false}>
+                    {familyOptions.map((option) => {
+                      const key = `${option.environmentId}:${option.threadId}`;
+                      return (
+                        <SelectItem key={key} value={key}>
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span className="min-w-0 flex-1 truncate">{option.title}</span>
+                            {option.subagentCount > 0 ? (
+                              <span className="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground">
+                                {option.runningSubagentCount > 0
+                                  ? `${option.runningSubagentCount}/${option.subagentCount}`
+                                  : option.subagentCount}
+                              </span>
+                            ) : null}
+                          </span>
+                        </SelectItem>
+                      );
+                    })}
+                  </SelectPopup>
+                </Select>
+              </div>
+            ) : (
+              <span className="min-w-0 truncate text-sm font-medium text-foreground">
+                {familyLabel}
+              </span>
+            )}
+          </div>
+          <span className="hidden shrink-0 items-center gap-1.5 text-xs tabular-nums text-muted-foreground lg:inline-flex">
+            <span>
+              {gt`${plural(
+                { count: graphModel.nodes.length },
+                {
+                  one: part`${{ count: graphModel.nodes.length }} node`,
+                  other: part`${{ count: graphModel.nodes.length }} nodes`,
+                },
+              )}`}
+            </span>
+            {graphModel.activeCount > 0 ? (
+              <>
+                <span aria-hidden>·</span>
+                <span className="font-medium text-info">
+                  {gt`${{ count: graphModel.activeCount }} active`}
+                </span>
+              </>
+            ) : null}
+          </span>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <SharedTooltipTrigger
+            render={
+              <Button
+                aria-label={
+                  orientation === "top-down"
+                    ? gt`Switch to left-to-right layout`
+                    : gt`Switch to top-to-bottom layout`
+                }
+                size="icon-sm"
+                variant="ghost"
+                onClick={() => {
+                  setOrientation(orientation === "top-down" ? "left-right" : "top-down");
+                  setNodeOffsets(new Map());
+                  setManualViewport(null);
+                }}
+              >
+                {orientation === "top-down" ? (
+                  <Columns3Icon className="size-3.5" />
+                ) : (
+                  <Rows3Icon className="size-3.5" />
+                )}
+              </Button>
+            }
+            label={orientation === "top-down" ? gt`Left-to-right layout` : gt`Top-to-bottom layout`}
+            side="bottom"
+          />
+
+          <div className="hidden items-center gap-0.5 rounded-lg border border-border/70 bg-muted/30 p-0.5 sm:flex">
+            <Button
+              aria-label={gt`Zoom out`}
+              size="icon-xs"
+              variant="ghost"
+              onClick={() => adjustZoom(-0.15)}
+            >
+              <MinusIcon className="size-3" />
+            </Button>
+            <span className="min-w-10 text-center font-mono text-2xs tabular-nums text-muted-foreground">
+              {Math.round(zoom * 100)}%
+            </span>
+            <Button
+              aria-label={gt`Zoom in`}
+              size="icon-xs"
+              variant="ghost"
+              onClick={() => adjustZoom(0.15)}
+            >
+              <PlusIcon className="size-3" />
+            </Button>
+          </div>
+
+          <SharedTooltipTrigger
+            render={
+              <Button
+                aria-label={gt`Fit graph to view`}
+                size="icon-sm"
+                variant="ghost"
+                onClick={fitView}
+              >
+                <Maximize2Icon className="size-3.5" />
+              </Button>
+            }
+            label={gt`Fit to view`}
+            side="bottom"
+          />
+
+          {hasManualOffsets ? (
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  aria-label={gt`Reset node positions`}
+                  size="icon-sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setNodeOffsets(new Map());
+                    setManualViewport(null);
+                  }}
+                >
+                  <RotateCcwIcon className="size-3.5" />
+                </Button>
+              }
+              label={gt`Reset positions`}
+              side="bottom"
+            />
+          ) : null}
+
+          <Button
+            aria-pressed={showMessages}
+            size="sm"
+            variant={showMessages ? "secondary" : "ghost"}
+            onClick={() => setShowMessages((value) => !value)}
+          >
+            <MessageSquareIcon className="size-3.5" />
+            <span className="hidden sm:inline">
+              <T>Messages</T>
+            </span>
+            <span className="font-mono text-2xs tabular-nums text-muted-foreground">
+              {graphModel.messages.length}
+            </span>
+          </Button>
+        </div>
+      </header>
+
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        <div ref={observeCanvasHost} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          <AgentGraphCanvas
+            environmentId={environmentId}
+            layout={layout}
+            orientation={orientation}
+            zoom={zoom}
+            pan={pan}
+            selectedNodeId={selectedNodeId}
+            selectedEdgeId={selectedEdgeId}
+            providersByEnvironment={providersByEnvironment}
+            stoppingNodeId={stoppingNodeId}
+            canStopNode={(node) => resolveNodeStopTarget(node) !== null}
+            onPanChange={(nextPan) =>
+              setManualViewport((current) => ({
+                zoom: current?.zoom ?? autoViewport.zoom,
+                pan: nextPan,
+              }))
+            }
+            onZoomChange={(nextZoom, nextPan) =>
+              setManualViewport((current) => ({
+                zoom: nextZoom,
+                pan: nextPan ?? current?.pan ?? autoViewport.pan,
+              }))
+            }
+            onNodeDrag={handleNodeDrag}
+            onOpenNodeChat={handleOpenNodeChat}
+            onSelectNode={setSelectedNodeId}
+            onSelectEdge={setSelectedEdgeId}
+            onStopNode={(node) => void handleStopNode(node)}
+          />
+
+          {graphModel.nodes.length <= 1 ? (
+            <div className="pointer-events-none absolute inset-x-0 bottom-5 flex justify-center px-4">
+              <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-xl border border-border bg-card/95 px-3.5 py-2 text-xs text-muted-foreground shadow-sm">
+                <span>
+                  <T>
+                    No subagents in this thread yet. Click the node to return to chat, or switch to
+                    another tree.
+                  </T>
+                </span>
+                {familyOptions
+                  .filter(
+                    (option) =>
+                      option.subagentCount > 0 &&
+                      `${option.environmentId}:${option.threadId}` !== selectedFamilyKey,
+                  )
+                  .slice(0, 3)
+                  .map((option) => (
+                    <Button
+                      key={`${option.environmentId}:${option.threadId}`}
+                      size="xs"
+                      variant="outline"
+                      onClick={() =>
+                        onSelectRoot(scopeThreadRef(option.environmentId, option.threadId))
+                      }
+                    >
+                      {option.title} ({option.subagentCount})
+                    </Button>
+                  ))}
+              </div>
+            </div>
+          ) : null}
+        </div>
+
+        {showMessages ? (
+          <AgentGraphMessageFeed
+            nodes={graphModel.nodes}
+            edges={graphModel.edges}
+            messages={graphModel.messages}
+            selectedNodeId={selectedNodeId}
+            selectedEdgeId={selectedEdgeId}
+            onClearFilter={() => {
+              setSelectedNodeId(null);
+              setSelectedEdgeId(null);
+            }}
+            onOpenNodeById={handleOpenNodeById}
+          />
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+export function AgentGraphOverlay({
+  currentThreadRef,
+}: {
+  readonly currentThreadRef: ScopedThreadRef | null;
+}) {
+  const open = useAgentGraphStore((state) => state.open);
+  const focusRef = useAgentGraphStore((state) => state.focusRef);
+  const setFocusRef = useAgentGraphStore((state) => state.setFocusRef);
+  const router = useRouter();
+  const allShells = useQuietThreadShells();
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the graph overlay on Escape or when the user navigates to another route
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        event.preventDefault();
+        closeAgentGraph();
+      }
+    };
+    const unsubscribeRoute = router.subscribe("onResolved", () => {
+      closeAgentGraph();
+    });
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      unsubscribeRoute();
+    };
+  }, [open, router]);
+
+  if (!open) return null;
+
+  const rawTargetRef = focusRef ?? currentThreadRef;
+  const normalizedTargetRef =
+    rawTargetRef !== null
+      ? scopeThreadRef(
+          rawTargetRef.environmentId,
+          resolveRootThreadIdFromShells(
+            rawTargetRef.environmentId,
+            rawTargetRef.threadId,
+            allShells,
+          ),
+        )
+      : null;
+  const familyOptions = collectAgentFamilyRoots(allShells, normalizedTargetRef);
+  const effectiveRootRef =
+    normalizedTargetRef ??
+    (familyOptions[0]
+      ? scopeThreadRef(familyOptions[0].environmentId, familyOptions[0].threadId)
+      : null);
+
+  if (effectiveRootRef === null) {
+    return (
+      <div
+        data-testid="agent-graph-overlay"
+        className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-background p-6 text-center"
+      >
+        <NetworkIcon aria-hidden className="size-8 text-muted-foreground/60" />
+        <p className="text-sm font-medium text-foreground">
+          <T>No agent threads yet</T>
+        </p>
+        <p className="max-w-sm text-xs text-muted-foreground">
+          <T>Start a thread or spawn subagents to visualize their node graph and messages here.</T>
+        </p>
+        <Button size="sm" variant="outline" onClick={closeAgentGraph}>
+          <T>Back</T>
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <FocusedAgentGraphView
+      key={`${effectiveRootRef.environmentId}:${effectiveRootRef.threadId}`}
+      rootRef={effectiveRootRef}
+      familyOptions={familyOptions}
+      onSelectRoot={(nextRef) => setFocusRef(nextRef)}
+    />
+  );
+}

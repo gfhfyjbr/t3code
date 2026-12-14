@@ -646,7 +646,14 @@ function OpenCommandPaletteDialog(props: {
   const activeThreadProjection =
     useQuietThreadProjection(activeThreadRefForSubagents)?.projection ?? null;
   const activeDescendantSubagentShells = useDescendantSubagentShells(activeThreadRefForSubagents);
-  const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
+  const {
+    changeThemeItem,
+    changeAppearanceItem,
+    themeEditorItem,
+    sidebarBackdropItem,
+    sidebarLayoutStyleItem,
+    agentGraphItem,
+  } = useCommandPaletteThemeItems();
   const portForwardItem = useCommandPalettePortForwardItem({
     activeThread: activeThread ?? null,
     query: deferredQuery,
@@ -1980,6 +1987,9 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push(changeAppearanceItem);
 
   actionItems.push(themeEditorItem);
+  actionItems.push(sidebarBackdropItem);
+  actionItems.push(sidebarLayoutStyleItem);
+  actionItems.push(agentGraphItem);
 
   if (boringSidebarEnabled !== null) {
     actionItems.push({

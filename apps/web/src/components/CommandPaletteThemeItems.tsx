@@ -1,6 +1,14 @@
 import { BUILT_IN_THEMES } from "@t3tools/shared/themePalettes";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { MonitorIcon, MoonIcon, PaletteIcon, SunIcon } from "lucide-react";
+import {
+  ImageIcon,
+  LayoutPanelTopIcon,
+  MonitorIcon,
+  MoonIcon,
+  NetworkIcon,
+  PaletteIcon,
+  SunIcon,
+} from "lucide-react";
 
 import { m } from "../i18n/messages";
 import { useCustomThemes } from "../hooks/useCustomThemes";
@@ -13,6 +21,9 @@ import {
   type CommandPaletteActionItem,
   type CommandPaletteSubmenuItem,
 } from "./CommandPalette.logic";
+import { openAgentGraph } from "../agentGraphStore";
+import { openSidebarBackdropDialog } from "../sidebarBackdropStore";
+import { setSidebarLayoutStyle, useSidebarLayoutStyle } from "../sidebarLayoutStyleStore";
 import { toggleThemeEditorForTheme } from "./settings/themeEditorStore";
 import {
   STANDARD_THEME_CARDS,
@@ -68,6 +79,7 @@ export function useCommandPaletteThemeItems() {
   const themeCards = useThemeCards();
   const gt = useGT();
   const messages = useMessages();
+  const sidebarLayoutStyle = useSidebarLayoutStyle();
 
   const changeThemeItem: CommandPaletteSubmenuItem = {
     kind: "submenu",
@@ -172,5 +184,77 @@ export function useCommandPaletteThemeItems() {
     },
   };
 
-  return { changeThemeItem, changeAppearanceItem, themeEditorItem };
+  const sidebarBackdropItem: CommandPaletteActionItem = {
+    kind: "action",
+    value: "action:sidebar-backdrop",
+    searchTerms: [
+      "sidebar",
+      "header",
+      "backdrop",
+      "banner",
+      "image",
+      "artwork",
+      "background",
+      "appearance",
+      "customize",
+    ],
+    title: gt`Customize sidebar header image`,
+    icon: <ImageIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      openSidebarBackdropDialog();
+    },
+  };
+
+  const sidebarLayoutStyleItem: CommandPaletteActionItem = {
+    kind: "action",
+    value: "action:sidebar-layout-style",
+    searchTerms: [
+      "sidebar",
+      "style",
+      "layout",
+      "cards",
+      "floating",
+      "classic",
+      "appearance",
+      "toggle",
+    ],
+    title:
+      sidebarLayoutStyle === "cards"
+        ? gt`Switch sidebar to classic style`
+        : gt`Switch sidebar to cards style`,
+    icon: <LayoutPanelTopIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      setSidebarLayoutStyle(sidebarLayoutStyle === "cards" ? "classic" : "cards");
+    },
+  };
+
+  const agentGraphItem: CommandPaletteActionItem = {
+    kind: "action",
+    value: "action:agent-graph",
+    searchTerms: [
+      "agent",
+      "graph",
+      "subagent",
+      "nodes",
+      "tree",
+      "messages",
+      "parent",
+      "workflow",
+      "visualize",
+    ],
+    title: gt`Open agent graph`,
+    icon: <NetworkIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      openAgentGraph(null);
+    },
+  };
+
+  return {
+    changeThemeItem,
+    changeAppearanceItem,
+    themeEditorItem,
+    sidebarBackdropItem,
+    sidebarLayoutStyleItem,
+    agentGraphItem,
+  };
 }

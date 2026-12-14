@@ -1,5 +1,7 @@
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 
+import { useAgentGraphStore } from "../agentGraphStore";
+import { AgentGraphOverlay } from "../components/agentGraph/AgentGraphOverlay";
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
@@ -12,21 +14,27 @@ import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
+  const agentGraphOpen = useAgentGraphStore((state) => state.open);
+  const background = modalOpen || agentGraphOpen;
+  const currentThreadRef = shownTarget?.kind === "server" ? shownTarget.threadRef : null;
   return (
-    <>
-      {shownTarget?.kind === "server" && !modalOpen ? (
+    <div className="relative flex min-w-0 flex-1 overflow-hidden">
+      {shownTarget?.kind === "server" && !background ? (
         <ThreadLinkPrompt threadRef={shownTarget.threadRef} />
       ) : null}
       {shownTarget ? (
-        <ThreadRouteView target={shownTarget} background={modalOpen} />
+        <ThreadRouteView target={shownTarget} background={background} />
       ) : modalOpen ? (
         <SidebarInset className="h-dvh" />
       ) : (
         <Outlet />
       )}
       {modalOpen ? <Outlet /> : null}
-      <GlobalVoiceInputIndicator hidden={modalOpen} />
-    </>
+      {agentGraphOpen && !modalOpen ? (
+        <AgentGraphOverlay currentThreadRef={currentThreadRef} />
+      ) : null}
+      <GlobalVoiceInputIndicator hidden={background} />
+    </div>
   );
 }
 

@@ -42,10 +42,12 @@ import {
   ChevronDownIcon,
   GitBranchIcon,
   GitForkIcon,
+  NetworkIcon,
   SquareIcon,
 } from "lucide-react";
 import { createContext, Fragment, use, useState, type ReactNode } from "react";
 
+import { openAgentGraph } from "~/agentGraphStore";
 import { RelativeTime } from "~/components/RelativeTime";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
 import { openSideThread } from "~/lib/sideChatPane";
@@ -980,7 +982,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
             </div>
           </ScrollArea>
 
-          <footer className="flex items-center justify-between border-t border-border/60 px-2.5 py-1.5 text-2xs text-muted-foreground">
+          <footer className="flex items-center justify-between gap-2 border-t border-border/60 px-2.5 py-1.5 text-2xs text-muted-foreground">
             <span className="min-w-0 truncate tabular-nums">
               {summarizeSubagentStatuses(overview.statuses, m)}
               {" · "}
@@ -992,6 +994,10 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
                 },
               )}`}
             </span>
+            <Button size="xs" variant="ghost" onClick={() => openAgentGraph(threadRef)}>
+              <NetworkIcon className="size-3" />
+              <T>Graph</T>
+            </Button>
           </footer>
         </div>
       </PanelCtx>

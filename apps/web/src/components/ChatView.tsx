@@ -1,4 +1,5 @@
 import { m } from "../i18n/messages";
+import { openAgentGraph } from "../agentGraphStore";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
@@ -3267,6 +3268,9 @@ export default function ChatView(props: ChatViewProps) {
       openThreadFind(activeThreadKey);
     }
   });
+  const openAgentGraphStable = useStableCallback(() => {
+    openAgentGraph(activeThreadRef);
+  });
 
   const rightPanelTabsRef = useRef<RightPanelTabsHandle>(null);
   const closeActiveRightPanelSurfaceStable = useStableCallback(() => {
@@ -4083,6 +4087,15 @@ export default function ChatView(props: ChatViewProps) {
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
+              {...(isServerThread &&
+              !embedded &&
+              !poppedOut &&
+              (subagentsSurfaceAvailable || headerParentThreadLink !== null)
+                ? {
+                    onOpenAgentGraph: openAgentGraphStable,
+                    hasActiveSubagents,
+                  }
+                : {})}
             />
           </header>
         )}
