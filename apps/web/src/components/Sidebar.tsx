@@ -3772,7 +3772,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     </div>
   ) : null;
 
-  const { topItems: topCardListItems, bottomItems: mainCardListItems } = (() => {
+  // Named, not an IIFE: the compiler inlines an IIFE here and stops memoizing every value it reads,
+  // so each sidebar render would re-render every row.
+  const buildListItems = () => {
     const topItems: ReactNode[] = [];
     const bottomItems: ReactNode[] = [];
     const pushItem = (target: "top" | "bottom", node: ReactNode) => {
@@ -4209,7 +4211,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
     }
     return { topItems, bottomItems };
-  })();
+  };
+  const { topItems: topCardListItems, bottomItems: mainCardListItems } = buildListItems();
 
   const settledRevealNode =
     settledShelfExpanded && hiddenSettledCount > 0 ? (
