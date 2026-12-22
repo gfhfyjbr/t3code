@@ -29,6 +29,7 @@ import { closeAgentGraph, useAgentGraphStore } from "../../agentGraphStore";
 import { isElectron } from "../../env";
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
+import { WORKSPACE_CARD_CLASS } from "../../workspaceCard";
 import {
   useDescendantSubagentShells,
   useHiddenThreadKeys,
@@ -369,7 +370,7 @@ function FocusedAgentGraphView({
   return (
     <div
       data-testid="agent-graph-overlay"
-      className="absolute inset-0 z-30 flex flex-col bg-background"
+      className="absolute inset-0 z-50 flex flex-col bg-background cards:p-2 cards:pl-0.5 [[data-sidebar-state=collapsed]_&]:cards:pl-2"
     >
       {subscribedChildIds.map((childId) => (
         <ChildThreadLiveSubscriber key={childId} environmentId={environmentId} threadId={childId} />
@@ -384,7 +385,8 @@ function FocusedAgentGraphView({
 
       <header
         className={cn(
-          "relative flex h-[var(--workspace-topbar-height)] shrink-0 items-center justify-between gap-2 border-b border-border/80 bg-background px-3 sm:px-4",
+          "relative flex h-(--workspace-header-height) shrink-0 items-center justify-between gap-2 border-b border-border/80 bg-background ps-3 pe-(--workspace-controls-right) sm:ps-4 cards:mb-2",
+          WORKSPACE_CARD_CLASS,
           isElectron && "drag-region",
           COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
         )}
@@ -568,7 +570,10 @@ function FocusedAgentGraphView({
       </header>
 
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <div ref={observeCanvasHost} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        <div
+          ref={observeCanvasHost}
+          className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", WORKSPACE_CARD_CLASS)}
+        >
           <AgentGraphCanvas
             environmentId={environmentId}
             layout={layout}
@@ -706,18 +711,27 @@ export function AgentGraphOverlay({
     return (
       <div
         data-testid="agent-graph-overlay"
-        className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-background p-6 text-center"
+        className="absolute inset-0 z-50 flex bg-background cards:p-2 cards:pl-0.5 [[data-sidebar-state=collapsed]_&]:cards:pl-2"
       >
-        <NetworkIcon aria-hidden className="size-8 text-muted-foreground/60" />
-        <p className="text-sm font-medium text-foreground">
-          <T>No agent threads yet</T>
-        </p>
-        <p className="max-w-sm text-xs text-muted-foreground">
-          <T>Start a thread or spawn subagents to visualize their node graph and messages here.</T>
-        </p>
-        <Button size="sm" variant="outline" onClick={closeAgentGraph}>
-          <T>Back</T>
-        </Button>
+        <div
+          className={cn(
+            "flex min-w-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center",
+            WORKSPACE_CARD_CLASS,
+          )}
+        >
+          <NetworkIcon aria-hidden className="size-8 text-muted-foreground/60" />
+          <p className="text-sm font-medium text-foreground">
+            <T>No agent threads yet</T>
+          </p>
+          <p className="max-w-sm text-xs text-muted-foreground">
+            <T>
+              Start a thread or spawn subagents to visualize their node graph and messages here.
+            </T>
+          </p>
+          <Button size="sm" variant="outline" onClick={closeAgentGraph}>
+            <T>Back</T>
+          </Button>
+        </div>
       </div>
     );
   }

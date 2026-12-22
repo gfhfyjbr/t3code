@@ -14,6 +14,15 @@
 /* Window Controls Overlay: active when Electron exposes native titlebar control geometry. */
 @custom-variant wco (&:is(.wco, .wco *));
 
+/* The floating cards layout, on windows wide enough to dock the sidebar. */
+@custom-variant cards {
+  @media (width >= 48rem) {
+    [data-workspace-layout="cards"] & {
+      @slot;
+    }
+  }
+}
+
 /* Secondary hovering pointers reveal sidebar actions on touch-primary devices. */
 @custom-variant any-hover {
   @media (any-hover: hover) {
@@ -129,6 +138,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --glass-saturation: 1.14;
   --desktop-window-right-resize-inset: 0px;
   --workspace-topbar-height: 52px;
+  /* The header's own height: the cards layout insets it, and the row around it stays centered. */
+  --workspace-header-height: var(--workspace-topbar-height);
   --workspace-controls-top: 0px;
   --workspace-titlebar-control-size: 2rem;
   --workspace-titlebar-control-gap: 0.75rem;
@@ -537,8 +548,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 @utility dropdown-glass {
   --dropdown-glass-surface: var(--popover);
-  @supports (color: oklch(from white l c h / 1)) {
-    --dropdown-glass-surface: oklch(from var(--popover) l c h / 1);
+  /* Not oklch: a near-neutral color loses its hue there, and the mix below paints it red. */
+  @supports (color: color(from white srgb r g b / 1)) {
+    --dropdown-glass-surface: color(from var(--popover) srgb r g b / 1);
   }
   background: color-mix(
     in srgb,
@@ -1241,8 +1253,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --placeholder: var(--muted-foreground);
   --secondary-label: var(--muted-foreground);
   --icon-muted: var(--muted-foreground);
-  /* One step past the accent, so a user turn stands off the near-white canvas. */
-  --message-surface: color-mix(in srgb, var(--color-zinc-200) 55%, var(--color-zinc-100));
+  /* Tinted with the primary, so a user turn stands off the replies. */
+  --message-surface: color-mix(in oklab, var(--primary) 15%, var(--color-white));
   --message-foreground: var(--foreground);
   --message-action: var(--primary);
   --message-action-foreground: var(--primary-foreground);
@@ -1266,7 +1278,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   /* Messages from a guest link, and the sidebar Request status. */
   --guest: var(--color-fuchsia-500);
   --guest-foreground: var(--color-fuchsia-600);
-  --guest-surface: color-mix(in srgb, var(--guest) 14%, var(--message-surface));
+  /* Mixed over the canvas, not the blue message surface, which would turn it purple. */
+  --guest-surface: color-mix(in srgb, var(--guest) 16%, var(--background));
   --success: var(--color-emerald-500);
   --success-foreground: var(--color-emerald-700);
   --warning: var(--color-amber-500);
@@ -1302,7 +1315,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --foreground: var(--color-neutral-100);
     --card: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
     --card-foreground: var(--color-neutral-100);
-    --popover: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
+    --popover: color-mix(
+      in oklab,
+      var(--primary) 6%,
+      color-mix(in srgb, var(--color-neutral-950) 98%, var(--color-white))
+    );
     --popover-foreground: var(--color-neutral-100);
     --primary: oklch(0.571 0.21 264);
     --secondary: --alpha(var(--color-white) / 3%);
@@ -1311,8 +1328,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --muted-foreground: var(--color-neutral-400);
     --accent: --alpha(var(--color-white) / 4%);
     --accent-foreground: var(--color-neutral-100);
-    /* A user turn sits above the composer tone, level with the selected sidebar row. */
-    --message-surface: color-mix(in srgb, var(--color-neutral-950) 92%, var(--color-white));
+    --message-surface: color-mix(in oklab, var(--primary) 34%, var(--color-neutral-950));
     --error: color-mix(in srgb, var(--color-red-500) 90%, var(--color-white));
     --error-foreground: var(--color-red-400);
     --tool-error-icon: #fca5a5;
@@ -1322,6 +1338,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --info-foreground: var(--color-blue-400);
     --read-aloud-block: color-mix(in srgb, var(--info) 22%, transparent);
     --read-aloud-word: color-mix(in srgb, var(--info) 55%, transparent);
+    --guest-surface: color-mix(in srgb, var(--guest) 24%, var(--background));
     --guest-foreground: var(--color-fuchsia-300);
     --success-foreground: var(--color-emerald-400);
     --warning-foreground: var(--color-amber-400);
@@ -1389,14 +1406,59 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 /* Floating two-card sidebar: lift cards subtly above the canvas so gaps and corners read clearly. */
 [data-app-sidebar][data-variant="cards"] {
-  --sidebar: color-mix(in srgb, var(--color-zinc-100) 65%, var(--color-white));
-  --sidebar-border: var(--color-zinc-200);
+  --sidebar: var(--workspace-card);
+  --sidebar-border: var(--workspace-card-border);
   --sidebar-stage-fade: var(--sidebar);
 
   @variant dark {
-    --sidebar: color-mix(in srgb, var(--color-neutral-950) 93%, var(--color-white));
-    --sidebar-border: rgb(255 255 255 / 10%);
-    --sidebar-stage-fade: var(--sidebar);
+    --sidebar-row-active: --alpha(
+      color-mix(in oklab, var(--primary) 60%, var(--color-white)) / 20%
+    );
+    --sidebar-row-selected: --alpha(
+      color-mix(in oklab, var(--primary) 60%, var(--color-white)) / 13%
+    );
+  }
+}
+
+/* The sidebar cards and the blocks beside them share one tint of the primary. Themes keep their
+   canvas for the reading surface. */
+:root {
+  --workspace-card: color-mix(in oklab, var(--primary) 5%, var(--color-white));
+  --workspace-card-border: color-mix(in oklab, var(--primary) 16%, var(--color-zinc-200));
+  --workspace-card-raised: var(--color-white);
+
+  @variant dark {
+    --workspace-card: color-mix(
+      in oklab,
+      var(--primary) 10%,
+      color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white))
+    );
+    --workspace-card-border: --alpha(
+      color-mix(in oklab, var(--primary) 45%, var(--color-white)) / 17%
+    );
+    --workspace-card-raised: color-mix(in oklab, var(--color-white) 5%, var(--workspace-card));
+  }
+}
+
+html[data-theme-id]:not([data-theme-id=""]) {
+  --workspace-card: var(--app-theme-canvas);
+  --workspace-card-border: var(--app-theme-sidebar-border);
+  --workspace-card-raised: var(--app-theme-surface);
+}
+
+@media (width >= 48rem) {
+  [data-workspace-layout="cards"] {
+    --workspace-header-height: calc(var(--workspace-topbar-height) - 1rem);
+  }
+
+  /* The chat card is lighter than the black canvas these surfaces were tuned on. */
+  html:not([data-theme-id]:not([data-theme-id=""]))
+    [data-workspace-layout="cards"]
+    [data-chat-canvas] {
+    @variant dark {
+      --surface-raised: var(--workspace-card-raised);
+      --popover: var(--workspace-card-raised);
+    }
   }
 }
 
@@ -1476,6 +1538,7 @@ html[data-theme-id]:not([data-theme-id=""]) {
   --accent: var(--app-theme-accent-surface);
   --accent-foreground: var(--app-theme-accent-surface-foreground);
   --message-surface: var(--app-theme-message-surface);
+  --guest-surface: color-mix(in srgb, var(--guest) 14%, var(--message-surface));
   --message-foreground: var(--app-theme-message-foreground);
   --message-action: var(--app-theme-message-action);
   --message-action-foreground: var(--app-theme-message-action-foreground);

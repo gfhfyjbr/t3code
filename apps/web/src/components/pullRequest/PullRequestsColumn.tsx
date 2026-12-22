@@ -13,6 +13,7 @@ import {
   WorkspaceBreadcrumbSeparator,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
+import { WORKSPACE_CARD_CLASS } from "~/workspaceCard";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { PullRequestCompactFilterMenu } from "./PullRequestCompactFilterMenu";
@@ -249,7 +250,10 @@ export function PullRequestsColumn({
 
       <div
         ref={scrollRef}
-        className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto"
+        className={cn(
+          "topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto cards:mask-none",
+          WORKSPACE_CARD_CLASS,
+        )}
       >
         <WorkspacePageContainer width="expanded" className="min-h-full gap-4">
           <div className="flex flex-col gap-3">

@@ -1,4 +1,7 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { cn } from "~/lib/utils";
+import { useSidebarLayoutStyle } from "../sidebarLayoutStyleStore";
+import { WORKSPACE_CARD_CLASS } from "../workspaceCard";
 import { Outlet, createFileRoute, useLocation, useRouter } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -154,27 +157,47 @@ function SettingsContentLayout() {
       ? environment?.environmentId
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
+  const sidebarLayoutStyle = useSidebarLayoutStyle();
 
   return (
     <AppRouteModal label={gt`Settings`}>
-      <div className="relative flex min-h-0 flex-1">
-        <SettingsSidebarNav pathname={navPathname} />
-        <div {...contentArea} className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <header className="flex h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2">
-            <SettingsBreadcrumb pathname={pathname} />
-            <div className="ms-auto flex shrink-0 items-center gap-1">
-              {pathname === "/settings/general" ? (
-                <RestoreDeviceDefaultsButton
-                  onRestored={() => setRestoreSignal((value) => value + 1)}
-                />
-              ) : null}
-              <AppRouteModalClose />
+      <div
+        // The modal is portaled out of the workspace that carries the layout.
+        data-workspace-layout={sidebarLayoutStyle}
+        className="relative flex min-h-0 flex-1"
+      >
+        <div className="flex min-h-0 min-w-0 flex-1 cards:gap-2 cards:p-2">
+          <SettingsSidebarNav pathname={navPathname} />
+          <div {...contentArea} className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <header
+              className={cn(
+                "flex h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2 cards:mb-2",
+                WORKSPACE_CARD_CLASS,
+                "cards:rounded-xl",
+              )}
+            >
+              <SettingsBreadcrumb pathname={pathname} />
+              <div className="ms-auto flex shrink-0 items-center gap-1">
+                {pathname === "/settings/general" ? (
+                  <RestoreDeviceDefaultsButton
+                    onRestored={() => setRestoreSignal((value) => value + 1)}
+                  />
+                ) : null}
+                <AppRouteModalClose />
+              </div>
+            </header>
+            <div
+              key={`${contentScopeKey}:${restoreSignal}`}
+              className={cn(
+                "min-h-0 flex flex-1 flex-col",
+                WORKSPACE_CARD_CLASS,
+                "cards:rounded-xl",
+              )}
+            >
+              <SettingsScopeBoundary pathname={pathname}>
+                <Outlet />
+              </SettingsScopeBoundary>
             </div>
-          </header>
-          <div key={`${contentScopeKey}:${restoreSignal}`} className="min-h-0 flex flex-1 flex-col">
-            <SettingsScopeBoundary pathname={pathname}>
-              <Outlet />
-            </SettingsScopeBoundary>
           </div>
         </div>
       </div>

@@ -3,6 +3,7 @@ import { ArrowRightIcon, ArrowUpRightIcon, MessageSquareIcon, XIcon } from "luci
 import { useState } from "react";
 
 import { cn } from "../../lib/utils";
+import { WORKSPACE_CARD_CLASS } from "../../workspaceCard";
 import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
@@ -119,7 +120,10 @@ export function AgentGraphMessageFeed(props: {
   return (
     <aside
       aria-label={gt`Agent messages`}
-      className="absolute inset-y-0 right-0 z-30 flex h-full w-80 max-w-full shrink-0 flex-col border-l border-border bg-sidebar shadow-lg md:static md:w-88 md:shadow-none"
+      className={cn(
+        "absolute inset-y-0 right-0 z-30 flex h-full w-80 max-w-full shrink-0 flex-col border-l border-border bg-sidebar shadow-lg md:static md:w-88 md:shadow-none cards:ml-2",
+        WORKSPACE_CARD_CLASS,
+      )}
     >
       <div className="flex flex-col gap-2 border-b border-border/70 px-3 py-2.5">
         <div className="flex items-center justify-between gap-2">

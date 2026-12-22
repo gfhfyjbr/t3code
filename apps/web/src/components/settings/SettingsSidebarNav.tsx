@@ -44,6 +44,7 @@ import { T, useGT, useMessages, part, plural } from "gt-react";
 import { mcpFailuresByEnvironmentAtom } from "../../state/presentation";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
+import { WORKSPACE_CARD_CLASS } from "../../workspaceCard";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { PickerRowContent } from "../ui/picker-row-content";
@@ -329,6 +330,8 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       }}
       className={cn(
         "flex w-60 shrink-0 flex-col border-e bg-sidebar text-sidebar-foreground max-md:w-14",
+        WORKSPACE_CARD_CLASS,
+        "cards:rounded-xl",
         compactSearchOpen &&
           "max-md:absolute max-md:inset-y-0 max-md:start-0 max-md:z-10 max-md:w-full",
       )}

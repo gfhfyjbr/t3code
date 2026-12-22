@@ -30,6 +30,8 @@ import {
   WorkspaceBreadcrumbSeparator,
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
+import { cn } from "~/lib/utils";
+import { WORKSPACE_CARD_CLASS } from "~/workspaceCard";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 import { WorkflowInbox } from "./WorkflowInbox";
@@ -346,72 +348,74 @@ export function WorkflowsPage() {
               </Button>
             )}
           </WorkspacePageHeader>
-          {editing && fileEnvironmentId !== null ? (
-            <Suspense
-              fallback={
-                <p className="p-6 text-sm text-muted-foreground" role="status">
-                  <T>Loading the editor…</T>
-                </p>
-              }
-            >
-              <WorkflowDefinitionEditor
-                key={fileEnvironmentId}
-                environmentId={fileEnvironmentId}
-                file={search.file ?? null}
-                away={away}
-                onOpen={openDefinitions}
-                actions={fileActions}
+          <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", WORKSPACE_CARD_CLASS)}>
+            {editing && fileEnvironmentId !== null ? (
+              <Suspense
+                fallback={
+                  <p className="p-6 text-sm text-muted-foreground" role="status">
+                    <T>Loading the editor…</T>
+                  </p>
+                }
+              >
+                <WorkflowDefinitionEditor
+                  key={fileEnvironmentId}
+                  environmentId={fileEnvironmentId}
+                  file={search.file ?? null}
+                  away={away}
+                  onOpen={openDefinitions}
+                  actions={fileActions}
+                />
+              </Suspense>
+            ) : starting ? (
+              <p className="p-6 text-sm text-muted-foreground" role="status">
+                {editing ? <T>Loading the workflow files…</T> : <T>Loading workflow runs…</T>}
+              </p>
+            ) : away !== null ? (
+              <WorkflowsEmpty
+                title={gt`${{ name: away }} is not connected`}
+                description={gt`Its workflows show again when it reconnects. Pick another environment to see its runs.`}
               />
-            </Suspense>
-          ) : starting ? (
-            <p className="p-6 text-sm text-muted-foreground" role="status">
-              {editing ? <T>Loading the workflow files…</T> : <T>Loading workflow runs…</T>}
-            </p>
-          ) : away !== null ? (
-            <WorkflowsEmpty
-              title={gt`${{ name: away }} is not connected`}
-              description={gt`Its workflows show again when it reconnects. Pick another environment to see its runs.`}
-            />
-          ) : turnedOff ? (
-            <WorkflowsEmpty
-              title={gt`Workflows are off`}
-              description={
-                <T>
-                  Turn them on for this server in{" "}
-                  <Link to="/settings/labs" className="underline underline-offset-2">
-                    Settings → Labs
-                  </Link>
-                  .
-                </T>
-              }
-            />
-          ) : environmentId === null ? (
-            <WorkflowsEmpty
-              title={gt`No environment connected`}
-              description={gt`Connect an environment to see its workflow runs.`}
-            />
-          ) : (
-            <WorkflowInbox
-              key={environmentId}
-              environmentId={environmentId}
-              scope={queue ? "needs-you" : "all"}
-              selectedRunId={search.run ?? null}
-              runOpen={runOpen}
-              onOpenRunDetail={openRunDetail}
-              onCloseRunDetail={closeRunDetail}
-              onOpenRun={(runId) => go({ ...env, run: runId })}
-              shownTab={shownTab}
-              onOpenReference={openReference}
-              onCloseLinked={() => select({ ...env, ...stay, ...run })}
-              onOpenThread={(runId, thread) =>
-                togglePane(runId, {
-                  thread: thread.threadId,
-                  ...(thread.environmentId === null ? {} : { env: thread.environmentId }),
-                })
-              }
-              onOpenDefinitions={() => openDefinitions(null)}
-            />
-          )}
+            ) : turnedOff ? (
+              <WorkflowsEmpty
+                title={gt`Workflows are off`}
+                description={
+                  <T>
+                    Turn them on for this server in{" "}
+                    <Link to="/settings/labs" className="underline underline-offset-2">
+                      Settings → Labs
+                    </Link>
+                    .
+                  </T>
+                }
+              />
+            ) : environmentId === null ? (
+              <WorkflowsEmpty
+                title={gt`No environment connected`}
+                description={gt`Connect an environment to see its workflow runs.`}
+              />
+            ) : (
+              <WorkflowInbox
+                key={environmentId}
+                environmentId={environmentId}
+                scope={queue ? "needs-you" : "all"}
+                selectedRunId={search.run ?? null}
+                runOpen={runOpen}
+                onOpenRunDetail={openRunDetail}
+                onCloseRunDetail={closeRunDetail}
+                onOpenRun={(runId) => go({ ...env, run: runId })}
+                shownTab={shownTab}
+                onOpenReference={openReference}
+                onCloseLinked={() => select({ ...env, ...stay, ...run })}
+                onOpenThread={(runId, thread) =>
+                  togglePane(runId, {
+                    thread: thread.threadId,
+                    ...(thread.environmentId === null ? {} : { env: thread.environmentId }),
+                  })
+                }
+                onOpenDefinitions={() => openDefinitions(null)}
+              />
+            )}
+          </div>
         </div>
       </div>
     </SidebarInset>

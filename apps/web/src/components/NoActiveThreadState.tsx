@@ -2,6 +2,8 @@ import { T } from "gt-react";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
 import { isElectron } from "../env";
+import { cn } from "~/lib/utils";
+import { WORKSPACE_CARD_CLASS } from "~/workspaceCard";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 
 export function NoActiveThreadState() {
@@ -22,18 +24,20 @@ export function NoActiveThreadState() {
           )}
         </WorkspacePageHeader>
 
-        <Empty className="flex-1">
-          <div className="w-full max-w-lg px-8 py-12">
-            <EmptyHeader className="max-w-none">
-              <EmptyTitle>
-                <T>Pick a thread to continue</T>
-              </EmptyTitle>
-              <EmptyDescription>
-                <T>Select an existing thread or create a new one to get started.</T>
-              </EmptyDescription>
-            </EmptyHeader>
-          </div>
-        </Empty>
+        <div className={cn("flex min-h-0 flex-1 flex-col", WORKSPACE_CARD_CLASS)}>
+          <Empty className="flex-1">
+            <div className="w-full max-w-lg px-8 py-12">
+              <EmptyHeader className="max-w-none">
+                <EmptyTitle>
+                  <T>Pick a thread to continue</T>
+                </EmptyTitle>
+                <EmptyDescription>
+                  <T>Select an existing thread or create a new one to get started.</T>
+                </EmptyDescription>
+              </EmptyHeader>
+            </div>
+          </Empty>
+        </div>
       </div>
     </SidebarInset>
   );
