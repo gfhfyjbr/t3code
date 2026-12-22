@@ -2,6 +2,7 @@ import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
 import { m } from "./i18n/messages";
+import { closeCustomContextMenu, isCustomContextMenuOpen } from "./customContextMenuStore";
 import { trackSafePolygon, type SafePolygonSide } from "./lib/safePolygon";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -267,12 +268,13 @@ interface SubmenuSafePolygon {
 let activeContextMenuDismiss: ((restoreFocus?: boolean) => void) | null = null;
 
 export function isContextMenuOpen(): boolean {
-  return activeContextMenuDismiss !== null;
+  return activeContextMenuDismiss !== null || isCustomContextMenuOpen();
 }
 
 export function dismissContextMenu(restoreFocus = true): void {
   activeContextMenuDismiss?.(restoreFocus);
   activeContextMenuDismiss = null;
+  closeCustomContextMenu();
 }
 
 export function showContextMenuFallback<T extends string>(

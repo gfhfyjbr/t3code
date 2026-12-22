@@ -1,6 +1,11 @@
-import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import {
+  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
+  type KeybindingCommand,
+  type ResolvedKeybindingsConfig,
+} from "@t3tools/contracts";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
+import { captureAssistantTextSelection } from "../../lib/assistantTextSelection";
 import {
   findStepFromShortcut,
   resolveChatShortcutCommand,
@@ -186,12 +191,25 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
 
     if (!inSideChatPane && shouldTypeToFocusComposer(event)) {
       const shortcutContext = getShortcutContext();
-      const claimsCiteSelection =
-        (event.view?.document ?? document).querySelector(
-          '[data-assistant-cite-action="enabled"]',
-        ) !== null &&
+      const eventDoc = event.view?.document ?? document;
+      const isCiteShortcut =
         resolveShortcutCommand(event, keybindings, { context: shortcutContext }) ===
-          "chat.citeSelection";
+        "chat.citeSelection";
+      const claimsCiteSelection =
+        isCiteShortcut &&
+        (eventDoc.querySelector('[data-assistant-cite-action="enabled"]') !== null ||
+          Array.from(
+            eventDoc.querySelectorAll<HTMLElement>("[data-assistant-citation-viewport]"),
+          ).some((viewport) => {
+            const captured = captureAssistantTextSelection(
+              viewport,
+              (event.view ?? view).getSelection(),
+            );
+            return (
+              captured !== null &&
+              captured.selector.text.length <= ASSISTANT_CITATION_MAX_TEXT_LENGTH
+            );
+          }));
       if (
         !claimsCiteSelection &&
         !shortcutContext.terminalFocus &&

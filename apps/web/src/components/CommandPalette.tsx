@@ -652,6 +652,7 @@ function OpenCommandPaletteDialog(props: {
     themeEditorItem,
     sidebarBackdropItem,
     sidebarLayoutStyleItem,
+    resetSidebarCardSizesItem,
     agentGraphItem,
   } = useCommandPaletteThemeItems();
   const portForwardItem = useCommandPalettePortForwardItem({
@@ -1989,6 +1990,9 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push(themeEditorItem);
   actionItems.push(sidebarBackdropItem);
   actionItems.push(sidebarLayoutStyleItem);
+  if (resetSidebarCardSizesItem) {
+    actionItems.push(resetSidebarCardSizesItem);
+  }
   actionItems.push(agentGraphItem);
 
   if (boringSidebarEnabled !== null) {

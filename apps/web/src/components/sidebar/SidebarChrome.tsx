@@ -58,9 +58,11 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
   cardsLayout = false,
+  bannerHeight = null,
 }: {
   isElectron: boolean;
   cardsLayout?: boolean;
+  bannerHeight?: number | null;
 }) {
   const stageLabel = useEnvironmentStageLabel();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
@@ -80,9 +82,10 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
     <div
       className={cn(
         "relative flex shrink-0 flex-col",
-        cardsLayout && hasBackdrop && "h-24",
+        cardsLayout && bannerHeight === null && hasBackdrop && "h-24",
         isElectron && "drag-region",
       )}
+      style={cardsLayout && bannerHeight !== null ? { height: `${bannerHeight}px` } : undefined}
     >
       {hasBackdrop ? (
         <SidebarStageBackdrop

@@ -7,6 +7,7 @@ import {
   MoonIcon,
   NetworkIcon,
   PaletteIcon,
+  RotateCcwIcon,
   SunIcon,
 } from "lucide-react";
 
@@ -23,6 +24,11 @@ import {
 } from "./CommandPalette.logic";
 import { openAgentGraph } from "../agentGraphStore";
 import { openSidebarBackdropDialog } from "../sidebarBackdropStore";
+import {
+  hasCustomSidebarCardSizes,
+  resetSidebarCardSizes,
+  useSidebarCardSizes,
+} from "../sidebarCardSizesStore";
 import { setSidebarLayoutStyle, useSidebarLayoutStyle } from "../sidebarLayoutStyleStore";
 import { toggleThemeEditorForTheme } from "./settings/themeEditorStore";
 import {
@@ -80,6 +86,9 @@ export function useCommandPaletteThemeItems() {
   const gt = useGT();
   const messages = useMessages();
   const sidebarLayoutStyle = useSidebarLayoutStyle();
+  const sidebarCardSizes = useSidebarCardSizes();
+  const hasCustomCardSizes =
+    sidebarLayoutStyle === "cards" && hasCustomSidebarCardSizes(sidebarCardSizes);
 
   const changeThemeItem: CommandPaletteSubmenuItem = {
     kind: "submenu",
@@ -228,6 +237,19 @@ export function useCommandPaletteThemeItems() {
     },
   };
 
+  const resetSidebarCardSizesItem: CommandPaletteActionItem | null = hasCustomCardSizes
+    ? {
+        kind: "action",
+        value: "action:reset-sidebar-card-sizes",
+        searchTerms: ["sidebar", "cards", "resize", "height", "size", "reset", "layout"],
+        title: gt`Reset sidebar card sizes`,
+        icon: <RotateCcwIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          resetSidebarCardSizes();
+        },
+      }
+    : null;
+
   const agentGraphItem: CommandPaletteActionItem = {
     kind: "action",
     value: "action:agent-graph",
@@ -255,6 +277,7 @@ export function useCommandPaletteThemeItems() {
     themeEditorItem,
     sidebarBackdropItem,
     sidebarLayoutStyleItem,
+    resetSidebarCardSizesItem,
     agentGraphItem,
   };
 }

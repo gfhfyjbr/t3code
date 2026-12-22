@@ -259,7 +259,18 @@ import { copyThreadReference } from "../lib/copyThreadReference";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
+import { observeResize } from "../lib/observeResize";
+import {
+  clampSidebarBannerHeight,
+  clampSidebarTopSpotlightHeight,
+  resolveEffectiveSidebarCardHeights,
+  setSidebarBannerHeight,
+  setSidebarTopSpotlightHeight,
+  SIDEBAR_TOP_HEADER_FALLBACK_HEIGHT,
+  useSidebarCardSizes,
+} from "../sidebarCardSizesStore";
 import { useSidebarLayoutStyle } from "../sidebarLayoutStyleStore";
+import { SidebarCardResizeHandle } from "./sidebar/SidebarCardResizeHandle";
 import {
   joinableGroups,
   openThreadGroupDialog,
@@ -1925,6 +1936,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const sidebarLayoutStyle = useSidebarLayoutStyle();
   const isCardsLayout = sidebarLayoutStyle === "cards";
+  const sidebarCardSizes = useSidebarCardSizes();
+  const [cardsContainerHeight, setCardsContainerHeight] = useState<number | null>(null);
+  const bannerCardRef = useRef<HTMLDivElement | null>(null);
+  const topCardHeaderRef = useRef<HTMLDivElement | null>(null);
+  const topSpotlightRef = useRef<HTMLDivElement | null>(null);
   const attachTreeRef = (node: HTMLUListElement) => {
     const detachMotion = attachListMotionRef(node);
     const detachTree = attachSidebarTree(node);
@@ -1933,7 +1949,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       detachMotion();
     };
   };
-  const attachCardsTreeRef = (node: HTMLDivElement) => attachSidebarTree(node);
+  const attachCardsTreeRef = (node: HTMLDivElement) => {
+    const detachTree = attachSidebarTree(node);
+    const detachResize = observeResize(node, ([entry]) => {
+      if (!entry) return;
+      const height = Math.round(entry.contentRect.height);
+      if (height > 0) {
+        setCardsContainerHeight((prev) => (prev === height ? prev : height));
+      }
+    });
+    return () => {
+      detachResize();
+      detachTree?.();
+    };
+  };
 
   // Folder rows drag out to the composer or onto another project's folder. Folders own their
   // order, so nothing sorts in the list.
@@ -4248,6 +4277,45 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const hasTopCardSpotlight =
       draftIds.length > 0 || pinnedThreads.length > 0 || workingThreads.length > 0;
     const showTopCardSpotlight = !isSearchingThreads && (hasTopCardSpotlight || dragState !== null);
+    const effectiveCardHeights = resolveEffectiveSidebarCardHeights({
+      sizes: sidebarCardSizes,
+      containerHeight: cardsContainerHeight,
+      showTopSpotlight: showTopCardSpotlight,
+    });
+    const measureTopHeaderHeight = () =>
+      Math.round(
+        topCardHeaderRef.current?.getBoundingClientRect().height ??
+          SIDEBAR_TOP_HEADER_FALLBACK_HEIGHT,
+      );
+    const measureBannerHeight = () =>
+      Math.round(bannerCardRef.current?.clientHeight ?? effectiveCardHeights.bannerHeight ?? 96);
+    const measureTopSpotlightHeight = () =>
+      Math.round(
+        topSpotlightRef.current?.getBoundingClientRect().height ??
+          effectiveCardHeights.topSpotlightHeight ??
+          160,
+      );
+    const handleResizeBanner = (nextHeight: number) => {
+      const topOccupied =
+        measureTopHeaderHeight() + (showTopCardSpotlight ? measureTopSpotlightHeight() : 0);
+      setSidebarBannerHeight(
+        clampSidebarBannerHeight({
+          rawHeight: nextHeight,
+          containerHeight: cardsContainerHeight,
+          topCardOccupiedHeight: topOccupied,
+        }),
+      );
+    };
+    const handleResizeTopSpotlight = (nextHeight: number) => {
+      setSidebarTopSpotlightHeight(
+        clampSidebarTopSpotlightHeight({
+          rawHeight: nextHeight,
+          containerHeight: cardsContainerHeight,
+          bannerOccupiedHeight: measureBannerHeight(),
+          topHeaderHeight: measureTopHeaderHeight(),
+        }),
+      );
+    };
 
     return (
       <SidebarFolderDrop>
@@ -4282,23 +4350,48 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             routeThreadKey={routeRowThreadKey}
             snoozedThreadCount={snoozedThreads.length}
           >
-            <div ref={attachCardsTreeRef} className="flex min-h-0 flex-1 flex-col gap-2">
+            <div ref={attachCardsTreeRef} className="flex min-h-0 flex-1 flex-col">
               <div
+                ref={bannerCardRef}
                 data-sidebar-card="banner"
                 className="relative flex shrink-0 flex-col overflow-hidden rounded-2xl border border-sidebar-border bg-sidebar surface-grain shadow-sm/5"
               >
-                <SidebarChromeHeader isElectron={isElectron} cardsLayout />
+                <SidebarChromeHeader
+                  isElectron={isElectron}
+                  cardsLayout
+                  bannerHeight={effectiveCardHeights.bannerHeight}
+                />
               </div>
+
+              <SidebarCardResizeHandle
+                label={gt`Resize sidebar banner card`}
+                testId="sidebar-resize-banner"
+                getStartHeight={measureBannerHeight}
+                onResize={handleResizeBanner}
+                onStep={(delta) => handleResizeBanner(measureBannerHeight() + delta)}
+                onReset={() => setSidebarBannerHeight(null)}
+              />
 
               <div
                 data-sidebar-card="top"
                 className="relative flex shrink-0 flex-col overflow-hidden rounded-2xl border border-sidebar-border bg-sidebar surface-grain shadow-sm/5"
               >
-                <div className="relative z-10 shrink-0">
+                <div ref={topCardHeaderRef} className="relative z-10 shrink-0">
                   <SidebarGroup>{threadHeaderNode}</SidebarGroup>
                 </div>
                 {showTopCardSpotlight ? (
-                  <div className="relative z-10 flex max-h-56 min-h-0 flex-col border-t border-sidebar-border/60">
+                  <div
+                    ref={topSpotlightRef}
+                    className={cn(
+                      "relative z-10 flex min-h-0 flex-col border-t border-sidebar-border/60",
+                      effectiveCardHeights.topSpotlightHeight === null && "max-h-56",
+                    )}
+                    style={
+                      effectiveCardHeights.topSpotlightHeight !== null
+                        ? { height: `${effectiveCardHeights.topSpotlightHeight}px` }
+                        : undefined
+                    }
+                  >
                     <SidebarContent>
                       <SidebarGroup role="presentation">
                         <ul
@@ -4315,6 +4408,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   </div>
                 ) : null}
               </div>
+
+              {showTopCardSpotlight ? (
+                <SidebarCardResizeHandle
+                  label={gt`Resize pinned and working threads card`}
+                  testId="sidebar-resize-top"
+                  getStartHeight={measureTopSpotlightHeight}
+                  onResize={handleResizeTopSpotlight}
+                  onStep={(delta) => handleResizeTopSpotlight(measureTopSpotlightHeight() + delta)}
+                  onReset={() => setSidebarTopSpotlightHeight(null)}
+                />
+              ) : (
+                <div aria-hidden className="h-2 shrink-0" />
+              )}
 
               <div
                 data-sidebar-card="bottom"

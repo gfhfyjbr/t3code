@@ -36,6 +36,11 @@ import {
   useSidebarLayoutStyle,
   type SidebarLayoutStyle,
 } from "../../sidebarLayoutStyleStore";
+import {
+  hasCustomSidebarCardSizes,
+  resetSidebarCardSizes,
+  useSidebarCardSizes,
+} from "../../sidebarCardSizesStore";
 import { useCustomThemes } from "../../hooks/useCustomThemes";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
@@ -150,6 +155,8 @@ export function AppearanceSettingsPanel() {
   const customSidebarBackdrop = useCustomSidebarBackdrop();
   const savedCustomSidebarBackdrop = useSavedCustomSidebarBackdrop();
   const sidebarLayoutStyle = useSidebarLayoutStyle();
+  const sidebarCardSizes = useSidebarCardSizes();
+  const hasCustomCardSizes = hasCustomSidebarCardSizes(sidebarCardSizes);
   const themeHidesEnvironmentArtwork =
     effectiveEnvironmentIdentificationMode === "pill" &&
     resolveSidebarStageBackdropVariant(
@@ -375,12 +382,15 @@ export function AppearanceSettingsPanel() {
         <SidebarRowLayoutRow />
         <SettingsRow
           {...searchableSetting("sidebar-layout-style")}
-          description={gt`Display the left sidebar as two floating cards (header, search, and pinned or working threads on top) or as one classic panel.`}
+          description={gt`Display the left sidebar as floating resizable cards or as one classic panel. Double-click a divider to reset its height.`}
           resetAction={
-            sidebarLayoutStyle !== DEFAULT_SIDEBAR_LAYOUT_STYLE ? (
+            sidebarLayoutStyle !== DEFAULT_SIDEBAR_LAYOUT_STYLE || hasCustomCardSizes ? (
               <SettingResetButton
-                ariaLabel={gt`Reset sidebar style to default`}
-                onClick={resetSidebarLayoutStyle}
+                ariaLabel={gt`Reset sidebar style and card sizes to default`}
+                onClick={() => {
+                  resetSidebarLayoutStyle();
+                  resetSidebarCardSizes();
+                }}
               />
             ) : null
           }
