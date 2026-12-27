@@ -45,7 +45,8 @@ Agents reach it through the `board_*` tools of `board.mjs mcp`. After `install`,
 It has to be a command and not a URL: only a server that T3 Code starts itself is told which thread it
 works for, and that is how a card knows its author. A thread that was already open gets the tools after
 **Restart agent session** in the command palette. Muse Code and Pi take no servers from T3 Code, so
-their agents have no board.
+their agents have no board. Antigravity gives its ready-made subagents no tools from other servers: only
+those of a type its agent made with `define_subagent` and `EnableMCPTools: true` can use the board.
 
 Subagents that a provider runs by itself, such as Claude's `Agent`, share their parent's servers, so
 the tools cannot see which of them is calling. They look for the call in T3 Code's database, which they

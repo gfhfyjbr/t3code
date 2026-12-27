@@ -1,4 +1,3 @@
-import { ScrollArea as ScrollAreaPrimitive } from "@base-ui/react/scroll-area";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { Board, BoardMark } from "@t3tools/contracts/board";
 import { T, useGT } from "gt-react";
@@ -72,49 +71,47 @@ export function BoardFeed({
   );
 
   return (
-    <ScrollArea className="flex-1" focusRing={false}>
-      <ScrollAreaPrimitive.Content>
-        <div data-testid="board-feed" className="mx-auto flex max-w-3xl flex-col gap-3 p-3 sm:p-5">
-          {waiting.length > 0 ? <ul className="flex flex-col gap-3">{waiting.map(view)}</ul> : null}
-          {board === null ? null : (
-            <BoardTasks
-              act={act}
-              canAct={canAct}
-              canAssemble={board.cards.length + board.tasks.length > 0}
-              tasks={board.tasks}
-              titleOf={titleOf}
-            />
-          )}
-          {rest.length > 0 ? (
-            <ul aria-label={gt`Cards`} className="flex flex-col gap-3">
-              {rest.map(view)}
-            </ul>
-          ) : waiting.length === 0 ? (
-            <Empty size="compact">
-              <EmptyMedia variant="icon">
-                <GalleryVerticalEndIcon />
-              </EmptyMedia>
-              <EmptyHeader>
-                <EmptyTitle>
-                  <T>No cards yet</T>
-                </EmptyTitle>
-                <EmptyDescription>
-                  {board === null ? (
-                    <T>
-                      The board service does not answer here, so agents cannot put cards on a board.
-                    </T>
-                  ) : (
-                    <T>
-                      Reports, drawings and questions that agents put on the board appear here. Ask
-                      an agent to put something on it.
-                    </T>
-                  )}
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          ) : null}
-        </div>
-      </ScrollAreaPrimitive.Content>
+    <ScrollArea className="flex-1" focusRing={false} observeContent>
+      <div data-testid="board-feed" className="mx-auto flex max-w-3xl flex-col gap-3 p-3 sm:p-5">
+        {waiting.length > 0 ? <ul className="flex flex-col gap-3">{waiting.map(view)}</ul> : null}
+        {board === null ? null : (
+          <BoardTasks
+            act={act}
+            canAct={canAct}
+            canAssemble={board.cards.length + board.tasks.length > 0}
+            tasks={board.tasks}
+            titleOf={titleOf}
+          />
+        )}
+        {rest.length > 0 ? (
+          <ul aria-label={gt`Cards`} className="flex flex-col gap-3">
+            {rest.map(view)}
+          </ul>
+        ) : waiting.length === 0 ? (
+          <Empty size="compact">
+            <EmptyMedia variant="icon">
+              <GalleryVerticalEndIcon />
+            </EmptyMedia>
+            <EmptyHeader>
+              <EmptyTitle>
+                <T>No cards yet</T>
+              </EmptyTitle>
+              <EmptyDescription>
+                {board === null ? (
+                  <T>
+                    The board service does not answer here, so agents cannot put cards on a board.
+                  </T>
+                ) : (
+                  <T>
+                    Reports, drawings and questions that agents put on the board appear here. Ask an
+                    agent to put something on it.
+                  </T>
+                )}
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        ) : null}
+      </div>
     </ScrollArea>
   );
 }

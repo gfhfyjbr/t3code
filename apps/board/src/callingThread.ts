@@ -52,13 +52,26 @@ const RUNNING_CALLS = `${CALLERS}
 const Rows = Schema.Array(Schema.Struct({ thread: ThreadId, input: Schema.NullOr(Schema.String) }));
 const decodeRows = Schema.decodeUnknownSync(Rows);
 
-/** Some providers wrap a call's input, and of some T3 Code keeps only the first thousand letters. */
+/** Letters and digits only: some providers record a call as JSON inside JSON, escaped once or twice. */
+const lettersOf = (text: string) =>
+  text
+    .replace(/\\+u([0-9a-f]{4})/gi, (_, code: string) => String.fromCharCode(parseInt(code, 16)))
+    .replace(/\\+[nrtbf]/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, "");
+
+/** A long call can be recorded without its beginning or end, so there one of its texts is enough. */
+const CUT = /<truncated \d+ bytes>|\[Earlier output truncated\]/;
+
+const textsIn = (value: unknown): ReadonlyArray<string> => {
+  if (typeof value === "string") return [value];
+  return typeof value === "object" && value !== null ? Object.values(value).flatMap(textsIn) : [];
+};
+
 const isSameInput = (recorded: string, input: object) => {
-  const texts = Object.values(input)
-    .filter((value) => typeof value === "string")
-    .map((value) => JSON.stringify(value.slice(0, 80)).slice(1, -1));
-  const found = texts.filter((text) => recorded.includes(text)).length;
-  return found === texts.length || (found > 0 && recorded.length > 900);
+  const letters = lettersOf(recorded);
+  const texts = textsIn(input).map((text) => lettersOf(text.slice(0, 1_000)).slice(0, 200));
+  const found = texts.filter((text) => letters.includes(text)).length;
+  return found === texts.length || (found > 0 && CUT.test(recorded));
 };
 
 /**
@@ -97,7 +110,7 @@ export const callingThread = Effect.fn("callingThread")(function* (
   });
 
   // The call can arrive here before T3 Code records it: some subagents' work it only looks up every
-  // few seconds.
+  // five seconds.
   return yield* look.pipe(
     Effect.filterOrFail(
       (found) => found !== undefined,
@@ -106,7 +119,7 @@ export const callingThread = Effect.fn("callingThread")(function* (
     Effect.retry({
       while: (error) => error.cause === undefined,
       schedule: Schedule.spaced("150 millis"),
-      times: 40,
+      times: 50,
     }),
     Effect.orElseSucceed(() => thread),
   );

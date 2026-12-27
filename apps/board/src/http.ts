@@ -42,7 +42,7 @@ export const sameText = (left: string, right: string) => {
 };
 
 /** The desktop app's page. It asks this service for boards only, and T3 Code for the rest. */
-export const DESKTOP_PAGE_ORIGINS = ["t3code://app", "t3code-dev://app"];
+export const DESKTOP_PAGE_ORIGIN = "t3code://app";
 
 /**
  * Only our own pages may call this service. Checking Host as well stops a site that points its own
@@ -61,7 +61,7 @@ export const layerOwnPagesOnly = Layer.unwrap(
             hosts.has(host) &&
             (origin === undefined ||
               origin === `http://${host}` ||
-              (DESKTOP_PAGE_ORIGINS.includes(origin) && pathname.startsWith("/board/")));
+              (origin === DESKTOP_PAGE_ORIGIN && pathname.startsWith("/board/")));
           return allowed
             ? httpEffect
             : Effect.succeed(HttpServerResponse.text("Forbidden", { status: 403 }));

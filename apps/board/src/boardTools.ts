@@ -15,11 +15,14 @@ const text = (maximum: number, description?: string) =>
     description === undefined ? {} : { description },
   );
 
+// Agents see the schema of what they send, and that is the encoded side.
 const session = Schema.optional(
-  ThreadId.annotate({
-    description:
-      "Use another session's board: the id of any thread in it. Default: this session's board.",
-  }),
+  ThreadId.pipe(
+    Schema.annotateEncoded({
+      description:
+        "Use another session's board: the id of any thread in it. Default: this session's board.",
+    }),
+  ),
 );
 
 export class BoardToolError extends Schema.TaggedError<BoardToolError>()("BoardToolError", {
@@ -64,7 +67,7 @@ const BoardPutTool = Tool.make("board_put", {
     "Show the thing itself instead of describing it: a page you built by the `path` of its file, a screen by the `path` of a screenshot, numbers as a chart.",
     "Pass exactly one of `html`, `svg`, `markdown` or `path`. To change a card, pass its id as `card` instead of adding another one.",
     `HTML: self-contained, inline <style> and <script>; <img> may use absolute local paths. ${HTML_RENDER_LAYOUT_GUIDE} ${HTML_RENDER_THEME_GUIDE} Gray text is var(--muted-foreground), never var(--muted).`,
-    "SVG: drawn straight on the canvas without a card, so give it a viewBox, no background, and theme variables for colors.",
+    "SVG: drawn straight on the canvas without a card, so give it a viewBox, no background, and theme variables for colors. Lines and frames in var(--foreground) or var(--muted-foreground): var(--border) is too faint there.",
   ].join("\n"),
   parameters: PutParameters,
   success: Schema.String,

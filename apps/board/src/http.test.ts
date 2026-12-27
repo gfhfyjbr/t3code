@@ -90,14 +90,16 @@ const send = Effect.fnUntraced(function* (
   path: string,
   headers: Record<string, string>,
   body?: object,
+  method = body === undefined ? "GET" : "POST",
 ) {
   const { handler } = yield* Effect.acquireRelease(
     Effect.sync(() => HttpRouter.toWebHandler(layerApp, { disableLogger: true })),
     ({ dispose }) => Effect.promise(dispose),
   );
   const request = new Request(`http://${HOST}${path}`, {
+    method,
     headers: { host: HOST, "content-type": "application/json", ...headers },
-    ...(body !== undefined && { method: "POST", body: JSON.stringify(body) }),
+    ...(body !== undefined && { body: JSON.stringify(body) }),
   });
   const platform = yield* Layer.build(HttpServer.layerServices);
   return yield* Effect.promise(() => handler(request, Context.merge(services, platform)));
@@ -129,6 +131,20 @@ describe("access", () => {
   ])("answers $name with $status", ({ path, headers, status }) =>
     Effect.gen(function* () {
       expect((yield* send(path, headers)).status).toBe(status);
+    }),
+  );
+
+  it.effect("lets the desktop app's page read answers though the app strips its Origin", () =>
+    Effect.gen(function* () {
+      const names = "authorization,b3,traceparent";
+      const asks = { "access-control-request-headers": names };
+      for (const path of ["/board/hello", "/board/sessions/x"]) {
+        const permission = yield* send(path, asks, undefined, "OPTIONS");
+        expect(permission.headers.get("access-control-allow-headers")).toBe(names);
+        for (const { headers } of [permission, yield* send(path, {})]) {
+          expect(headers.get("access-control-allow-origin")).toBe("t3code://app");
+        }
+      }
     }),
   );
 

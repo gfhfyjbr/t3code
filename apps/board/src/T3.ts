@@ -58,7 +58,9 @@ const Thread = Schema.Struct({
   relationshipToParent: Schema.NullOr(Schema.String),
   /** Set on a subagent that its provider runs: T3 Code can show it, but not write to it. */
   readOnly: Schema.optionalKey(Schema.Boolean),
+  providerInstanceId: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
+export type Thread = typeof Thread.Type;
 
 /** What a browser or the desktop app sends to prove who it is. */
 export interface Credentials {
@@ -81,7 +83,7 @@ export class T3 extends Context.Service<
     readonly revokeSession: (sessionId: string) => Effect.Effect<void, T3CommandError>;
     readonly environmentId: Effect.Effect<EnvironmentId, T3NotRunningError | T3RequestError>;
     /** A thread's title may lag behind by a minute. */
-    readonly thread: (threadId: ThreadId) => Effect.Effect<typeof Thread.Type, T3CommandError>;
+    readonly thread: (threadId: ThreadId) => Effect.Effect<Thread, T3CommandError>;
     /** The main thread of the session a thread works in. */
     readonly sessionOf: (threadId: ThreadId) => Effect.Effect<ThreadId, T3CommandError>;
     /**

@@ -25,7 +25,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as AgentCalls from "./AgentCalls.ts";
 import * as Boards from "./Boards.ts";
 import { AgentCall, AgentReply } from "./boardTools.ts";
-import { DESKTOP_PAGE_ORIGINS, sameText } from "./http.ts";
+import { DESKTOP_PAGE_ORIGIN, sameText } from "./http.ts";
 import * as PhoneSignIn from "./PhoneSignIn.ts";
 import * as T3 from "./T3.ts";
 import * as UserActions from "./UserActions.ts";
@@ -173,10 +173,12 @@ export const layer = Layer.unwrap(
               )
             : Effect.succeed(refusal(status, error.message));
         }),
+        // The desktop app takes the Origin off its page's requests, yet the page may read only an
+        // answer that names it. A single origin here is named in every answer. No list of headers
+        // allows them all: the client adds tracing headers of its own.
         HttpMiddleware.cors({
-          allowedOrigins: DESKTOP_PAGE_ORIGINS,
+          allowedOrigins: [DESKTOP_PAGE_ORIGIN],
           allowedMethods: ["GET", "POST"],
-          allowedHeaders: ["authorization", "content-type"],
           maxAge: 600,
         }),
       );

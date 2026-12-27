@@ -303,7 +303,7 @@ const make = Effect.gen(function* () {
           const ids = added.map((task) => task.id);
           if (!isMain) yield* freeTasks.announce(session, ids);
           return isMain
-            ? `Added ${ids.join(", ")}. ${FreeTasks.HOW_TO_SHARE_TASKS}`
+            ? `Added ${ids.join(", ")}. ${FreeTasks.howToShareTasks(yield* t3.thread(self))}`
             : `Added ${ids.join(", ")}. The session's main agent is told about them.`;
         }
         if (id === undefined) return yield* refuse(`Pass the id of the \`task\` to ${action}.`);

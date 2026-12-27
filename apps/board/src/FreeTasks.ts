@@ -8,7 +8,12 @@ import * as Layer from "effect/Layer";
 import * as Boards from "./Boards.ts";
 import * as T3 from "./T3.ts";
 
-export const HOW_TO_SHARE_TASKS = `Start a subagent for each, at most ${BOARD_MAX_TAKEN_TASKS} at once. Tell it to take its task with board_task before it starts, and to put what it makes on the board with board_put. Do one yourself only if it takes a minute.`;
+/** Antigravity's ready-made subagents get no tools from other servers, a type of one's own can. */
+const ANTIGRAVITY_SUBAGENTS =
+  " Only a type you make with define_subagent and EnableMCPTools: true can use the board.";
+
+export const howToShareTasks = (mainAgent: T3.Thread) =>
+  `Start a subagent for each, at most ${BOARD_MAX_TAKEN_TASKS} at once.${mainAgent.providerInstanceId?.startsWith("antigravity") ? ANTIGRAVITY_SUBAGENTS : ""} Tell it to take its task with board_task before it starts, and to put what it makes on the board with board_put. Do one yourself only if it takes a minute.`;
 
 export class FreeTasks extends Context.Service<
   FreeTasks,
@@ -40,7 +45,7 @@ const make = Effect.gen(function* () {
           "New on the board, free to take:",
           ...free.map((task) => `- ${task.id} ${task.title}`),
           "",
-          `${HOW_TO_SHARE_TASKS} When all of them are done, put what came out on the board as a card with the tone "result".`,
+          `${howToShareTasks(yield* t3.thread(session))} When all of them are done, put what came out on the board as a card with the tone "result".`,
         ].join("\n"),
       );
     },
