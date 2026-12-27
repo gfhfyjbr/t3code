@@ -174,11 +174,21 @@ export const takeTask = Effect.fn("boardChanges.takeTask")(function* (
   board: Board,
   id: string,
   by: ThreadId,
+  mainAgent: ThreadId,
   now: string,
 ): Changed<BoardTask> {
   const task = yield* taskWith(board, id);
-  if (task.state !== "free") return yield* refuse(`${id} is already ${task.state}.`);
-  const taken = board.tasks.filter((entry) => entry.state === "taken");
+  // A main agent often claims a task first and then starts the subagent that does it.
+  const isHandedOver =
+    task.state === "taken" && (task.takenBy === by || task.takenBy === mainAgent);
+  if (task.state !== "free" && !isHandedOver) {
+    return yield* refuse(
+      task.state === "taken"
+        ? `${id} is taken by another agent.`
+        : `${id} is already ${task.state}.`,
+    );
+  }
+  const taken = board.tasks.filter((entry) => entry.state === "taken" && entry.id !== id);
   if (taken.length >= BOARD_MAX_TAKEN_TASKS) {
     return yield* refuse(
       `${taken.map((entry) => entry.id).join(", ")} are in progress, and ${BOARD_MAX_TAKEN_TASKS} at once is the limit. Wait until one is done, or release one that was given up.`,

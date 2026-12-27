@@ -47,7 +47,13 @@ works for, and that is how a card knows its author. A thread that was already op
 **Restart agent session** in the command palette. Muse Code and Pi take no servers from T3 Code, so
 their agents have no board.
 
-Pages from agents run in a sandbox without the client's sign-in, storage or files.
+Subagents that a provider runs by itself, such as Claude's `Agent`, share their parent's servers, so
+the tools cannot see which of them is calling. They look for the call in T3 Code's database, which they
+only read. If an update of T3 Code changes its tables, nothing breaks, but such cards hang next to the
+parent again: then `callingThread.ts` needs the new names.
+
+Pages from agents run in a sandbox without the client's sign-in, storage or files. A page given by its
+file carries the styles, scripts and images next to it.
 
 ### Automations
 

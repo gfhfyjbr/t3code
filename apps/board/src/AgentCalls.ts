@@ -12,6 +12,7 @@ import * as BoardConfig from "./BoardConfig.ts";
 import * as Boards from "./Boards.ts";
 import type { AgentCall } from "./boardTools.ts";
 import * as FreeTasks from "./FreeTasks.ts";
+import { usesTheme } from "./pageTheme.ts";
 import * as PhoneSignIn from "./PhoneSignIn.ts";
 import * as T3 from "./T3.ts";
 
@@ -32,9 +33,11 @@ export class AgentCalls extends Context.Service<
 
 const refuse = (reason: string) => new BoardChanges.BoardRefusedError({ reason });
 
-/** Lets the picture fill the card's width and lie on the canvas without a page around it. */
-const drawingPage = (svg: string) =>
-  `<!doctype html><html><head><style>html{padding:0;background:transparent}body{margin:0}body>svg{display:block;width:100%;height:auto;overflow:visible}</style></head><body>${svg}</body></html>`;
+const fitsCanvas = (svg: string) => usesTheme(svg) || /currentcolor/i.test(svg);
+
+/** A drawing in fixed colors was made for white paper, and black text is lost on a dark canvas. */
+const svgPage = (svg: string) =>
+  `<!doctype html><html><head><style>html{padding:0;background:transparent}body{margin:0;${fitsCanvas(svg) ? "" : "padding:12px;background:#fff"}}body>svg{display:block;width:100%;height:auto;overflow:visible}</style></head><body>${svg}</body></html>`;
 
 const withoutSpaces = (text: string) => text.replace(/\s+/g, "").toLowerCase();
 
@@ -158,7 +161,8 @@ const make = Effect.gen(function* () {
               ...content.options.map((option) => `- ${option}`),
               content.answer === null ? "Not answered yet." : `Answer: ${content.answer}`,
             ].join("\n");
-    return `${card.id} "${card.title}"\n\n${body.slice(0, MAX_CARD_TEXT)}`;
+    const readable = body.replace(/(data:[\w/+.-]+;base64,)[\w+/=]+/g, "$1…");
+    return `${card.id} "${card.title}"\n\n${readable.slice(0, MAX_CARD_TEXT)}`;
   });
 
   const requireText = Effect.fn("AgentCalls.requireText")(function* (
@@ -213,8 +217,8 @@ const make = Effect.gen(function* () {
                 ? { type: "note", markdown }
                 : {
                     type: "page",
-                    path: yield* boards.savePage(session, html ?? drawingPage(svg!)),
-                    drawing: svg !== undefined,
+                    path: yield* boards.savePage(session, html ?? svgPage(svg!)),
+                    drawing: svg !== undefined && fitsCanvas(svg),
                   };
             return yield* BoardChanges.putCard(board, {
               replaces: replaces ?? null,
@@ -231,7 +235,7 @@ const make = Effect.gen(function* () {
           // Only the main agent's reply reaches the user.
           ...(isMain
             ? [
-                `End your reply with a short link to the board, so the user can open it on the phone too: ${linkTo(session)}`,
+                `The user sees it there, so keep your reply to a sentence or two and end it with this link, its text in the user's language: [Board](${linkTo(session)})`,
               ]
             : []),
         ].join(" ");
@@ -279,7 +283,10 @@ const make = Effect.gen(function* () {
             now,
           }),
         );
-        return `${id} is on the board. The answer comes as a message in your thread that starts with "Board ${id}". If you cannot go on without it, say so and end your turn.`;
+        const { readOnly } = yield* t3.thread(self);
+        return readOnly === true
+          ? `${id} is on the board. The answer goes to the agent that started you, so finish what you can without it and say in your reply what depends on it.`
+          : `${id} is on the board. The answer comes as a message in your thread that starts with "Board ${id}". If you cannot go on without it, say so and end your turn.`;
       }
       case "board_task": {
         const { action, task: id, tasks, outcome } = call.input;
@@ -296,18 +303,18 @@ const make = Effect.gen(function* () {
           const ids = added.map((task) => task.id);
           if (!isMain) yield* freeTasks.announce(session, ids);
           return isMain
-            ? `Added ${ids.join(", ")}. Start a subagent for each, at most ${BOARD_MAX_TAKEN_TASKS} at once, and tell it to take its task with board_task before it starts.`
+            ? `Added ${ids.join(", ")}. ${FreeTasks.HOW_TO_SHARE_TASKS}`
             : `Added ${ids.join(", ")}. The session's main agent is told about them.`;
         }
         if (id === undefined) return yield* refuse(`Pass the id of the \`task\` to ${action}.`);
         if (action === "take") {
           const task = yield* boards.change(session, (board) =>
-            BoardChanges.takeTask(board, id, self, now),
+            BoardChanges.takeTask(board, id, self, session, now),
           );
           return [
             `${task.id} is yours: ${task.title}`,
             ...(task.details === null ? [] : [task.details]),
-            "Look at the board with board_read for what others found. Put what the user should see on it, then finish with board_task `done`.",
+            "board_read shows what others found. Put what you make on the board, the thing itself and not only words about it, then finish with board_task `done`.",
           ].join("\n");
         }
         if (action === "release") {

@@ -225,7 +225,7 @@ function CardBody({
   switch (content.type) {
     case "page":
       return (
-        <div className="px-1 pb-1">
+        <div className={cn("mx-1 mb-1", !content.drawing && "overflow-hidden rounded-xl")}>
           <BoardPage
             key={content.path}
             path={content.path}

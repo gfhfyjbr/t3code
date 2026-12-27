@@ -56,6 +56,8 @@ const Thread = Schema.Struct({
   parentThreadId: Schema.NullOr(ThreadId),
   /** `subagent` belongs to its parent's session; a fork starts a session of its own. */
   relationshipToParent: Schema.NullOr(Schema.String),
+  /** Set on a subagent that its provider runs: T3 Code can show it, but not write to it. */
+  readOnly: Schema.optionalKey(Schema.Boolean),
 });
 
 /** What a browser or the desktop app sends to prove who it is. */
@@ -82,7 +84,10 @@ export class T3 extends Context.Service<
     readonly thread: (threadId: ThreadId) => Effect.Effect<typeof Thread.Type, T3CommandError>;
     /** The main thread of the session a thread works in. */
     readonly sessionOf: (threadId: ThreadId) => Effect.Effect<ThreadId, T3CommandError>;
-    /** A busy thread gets the message as its next turn, so this never interrupts an agent. */
+    /**
+     * A busy thread gets the message as its next turn, so this never interrupts an agent. What a
+     * read-only subagent should hear goes to its parent.
+     */
     readonly send: (threadId: ThreadId, text: string) => Effect.Effect<void, T3CommandError>;
   }
 >()("@t3tools/board/T3") {}
@@ -205,7 +210,11 @@ const make = Effect.gen(function* () {
   });
 
   const send = Effect.fn("T3.send")(function* (threadId: ThreadId, text: string) {
-    yield* run(["thread", "send", threadId, "-"], text);
+    let to = yield* thread(threadId);
+    while (to.readOnly === true && to.parentThreadId !== null) {
+      to = yield* thread(to.parentThreadId);
+    }
+    yield* run(["thread", "send", to.threadId, "-"], text);
   });
 
   return T3.of({

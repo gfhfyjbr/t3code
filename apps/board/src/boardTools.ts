@@ -37,30 +37,36 @@ const BoardReadTool = Tool.make("board_read", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
 
+const PutParameters = Schema.Struct({
+  title: text(120, "Shown above the card, so do not repeat it inside."),
+  html: Schema.optional(text(1_000_000)),
+  svg: Schema.optional(text(500_000)),
+  markdown: Schema.optional(text(20_000)),
+  path: Schema.optional(
+    text(
+      4_000,
+      "Absolute path of an .html, .svg, .md or image file to show instead. A page brings the styles, scripts and images next to it along.",
+    ),
+  ),
+  card: Schema.optional(text(20, "Id of the card to replace.")),
+  tone: Schema.optional(
+    BoardCardTone.annotate({
+      description:
+        "`event`: what set the work off. `result`: the final outcome, shown wide. Leave out for everything else.",
+    }),
+  ),
+  session,
+});
+
 const BoardPutTool = Tool.make("board_put", {
   description: [
     "Put a card on the board for the user to look at: a report, a drawing, a picture or a short note. Use it for what is better seen than read in chat. The card appears at once next to you.",
+    "Show the thing itself instead of describing it: a page you built by the `path` of its file, a screen by the `path` of a screenshot, numbers as a chart.",
     "Pass exactly one of `html`, `svg`, `markdown` or `path`. To change a card, pass its id as `card` instead of adding another one.",
-    `HTML: self-contained, inline <style> and <script>; <img> may use absolute local paths. ${HTML_RENDER_LAYOUT_GUIDE} ${HTML_RENDER_THEME_GUIDE}`,
+    `HTML: self-contained, inline <style> and <script>; <img> may use absolute local paths. ${HTML_RENDER_LAYOUT_GUIDE} ${HTML_RENDER_THEME_GUIDE} Gray text is var(--muted-foreground), never var(--muted).`,
     "SVG: drawn straight on the canvas without a card, so give it a viewBox, no background, and theme variables for colors.",
   ].join("\n"),
-  parameters: Schema.Struct({
-    title: text(120, "Shown above the card, so do not repeat it inside."),
-    html: Schema.optional(text(1_000_000)),
-    svg: Schema.optional(text(500_000)),
-    markdown: Schema.optional(text(20_000)),
-    path: Schema.optional(
-      text(4_000, "Absolute path of an .html, .svg, .md or image file to show instead."),
-    ),
-    card: Schema.optional(text(20, "Id of the card to replace.")),
-    tone: Schema.optional(
-      BoardCardTone.annotate({
-        description:
-          "`event`: what set the work off. `result`: the final outcome, shown wide. Leave out for everything else.",
-      }),
-    ),
-    session,
-  }),
+  parameters: PutParameters,
   success: Schema.String,
   failure: BoardToolError,
 }).annotate(Tool.Title, "Put a card on the board");
@@ -147,12 +153,21 @@ export const BoardToolkit = Toolkit.make(
   BoardRemoveTool,
 );
 
+export const MAX_PAGE_LENGTH = 40_000_000;
+
 /** What the tools send to the board service. `path` is read before, on the agent's side. */
 export const AgentCall = Schema.Struct({
   thread: ThreadId,
   call: Schema.Union([
     Schema.Struct({ tool: Schema.Literal("board_read"), input: BoardReadTool.parametersSchema }),
-    Schema.Struct({ tool: Schema.Literal("board_put"), input: BoardPutTool.parametersSchema }),
+    Schema.Struct({
+      tool: Schema.Literal("board_put"),
+      // By now the page's own files are in it, so it can be far longer than what an agent writes.
+      input: Schema.Struct({
+        ...PutParameters.fields,
+        html: Schema.optional(text(MAX_PAGE_LENGTH)),
+      }),
+    }),
     Schema.Struct({ tool: Schema.Literal("board_draw"), input: BoardDrawTool.parametersSchema }),
     Schema.Struct({ tool: Schema.Literal("board_ask"), input: BoardAskTool.parametersSchema }),
     Schema.Struct({ tool: Schema.Literal("board_task"), input: BoardTaskTool.parametersSchema }),

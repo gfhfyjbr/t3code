@@ -39,7 +39,8 @@ export function drawBoardMarks(
   // Blocks such as table cells have no space between their texts, so whitespace never counts.
   let text = "";
   const places: Array<readonly [node: Text, offset: number]> = [];
-  const written: Array<ReturnType<typeof inLayer>> = [];
+  /** What a note must not cover: the lines of text, the strokes and the other notes. */
+  const taken: Array<ReturnType<typeof inLayer>> = [];
   if (marks.some((mark) => mark.around !== null)) {
     const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
     const line = document.createRange();
@@ -48,7 +49,10 @@ export function drawBoardMarks(
       if (layer.contains(node) || node.parentElement?.closest("script, style, template")) continue;
       if (node.data.trim() === "") continue;
       line.selectNodeContents(node);
-      written.push(...Array.from(line.getClientRects(), inLayer));
+      for (const box of Array.from(line.getClientRects(), inLayer)) {
+        // A line is a little higher than its letters.
+        taken.push({ ...box, top: box.top + 2, bottom: box.bottom - 2 });
+      }
       for (let offset = 0; offset < node.data.length; offset += 1) {
         if (/\s/.test(node.data[offset]!)) continue;
         const letters = node.data[offset]!.toLowerCase();
@@ -78,8 +82,16 @@ export function drawBoardMarks(
   const svg = document.createElementNS(svgNamespace, "svg");
   svg.style.cssText = "position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible";
   layer.append(svg);
+  const draw = (stroke: string, ink: DrawnMark["ink"], width: number) => {
+    const path = document.createElementNS(svgNamespace, "path");
+    path.setAttribute("d", stroke);
+    path.style.cssText = `fill:none;stroke:${inks[ink]};stroke-width:${width};stroke-linecap:round;stroke-linejoin:round`;
+    svg.append(path);
+    return path.getBBox();
+  };
 
   let lowest = 0;
+  const writeNotes: Array<() => void> = [];
   for (const mark of marks) {
     const boxes = boxesAround(mark.around).map(inLayer);
     const left = Math.min(...boxes.map((box) => box.left));
@@ -134,15 +146,18 @@ export function drawBoardMarks(
       }
       strokes.push(path);
     }
-    for (const stroke of strokes) {
-      const path = document.createElementNS(svgNamespace, "path");
-      path.setAttribute("d", stroke);
-      path.style.cssText = `fill:none;stroke:${inks[mark.ink]};stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round`;
-      svg.append(path);
-    }
-    lowest = Math.max(lowest, bottom + 12);
+    const drawn = strokes.map((stroke) => draw(stroke, mark.ink, 2.6));
+    const around = {
+      left: Math.min(...drawn.map((box) => box.x)) - 4,
+      top: Math.min(...drawn.map((box) => box.y)) - 4,
+      right: Math.max(...drawn.map((box) => box.x + box.width)) + 4,
+      bottom: Math.max(...drawn.map((box) => box.y + box.height)) + 4,
+    };
+    taken.push(around);
+    lowest = Math.max(lowest, around.bottom);
 
-    if (mark.note !== null) {
+    if (mark.note === null) continue;
+    writeNotes.push(() => {
       const note = document.createElement("div");
       note.dir = "auto";
       note.textContent = mark.note;
@@ -150,29 +165,61 @@ export function drawBoardMarks(
       layer.append(note);
       const [width, height] = [note.offsetWidth, note.offsetHeight];
       const lastLeft = Math.max(0, layer.offsetWidth - width);
-      const beside = (top + bottom - height) / 2;
-      const below = Math.min(lastLeft, Math.max(0, left - 4));
-      const spots = [[below, bottom + 13]];
-      for (let x = right + 18; x <= lastLeft; x += 24) spots.push([x, beside]);
-      spots.push([left - 18 - width, beside], [below, top - 11 - height]);
-      // The words on the card matter more than the order of the spots.
-      const covered = ([x, y]: Array<number>) =>
-        x! < 0 || y! < 0
-          ? Infinity
-          : written.reduce(
-              (sum, box) =>
-                sum +
-                Math.max(0, Math.min(box.right, x! + width) - Math.max(box.left, x!)) *
-                  Math.max(0, Math.min(box.bottom, y! + height) - Math.max(box.top, y!)),
-              0,
-            );
-      const [x, y] = spots.reduce((best, spot) => (covered(spot) < covered(best) ? spot : best));
+      const aligned = Math.min(lastLeft, Math.max(0, left - 4));
+      const reach = 160;
+      const near = taken.filter(
+        (box) =>
+          box.bottom > around.top - reach - height && box.top < around.bottom + reach + height,
+      );
+      const distance = (x: number, y: number) =>
+        Math.hypot(
+          Math.max(0, x - around.right, around.left - x - width),
+          Math.max(0, y - around.bottom, around.top - y - height),
+        );
+      let best = { x: aligned, y: around.bottom, cost: Infinity };
+      const consider = (x: number, y: number) => {
+        if (x < 0 || x > lastLeft || y < 0) return;
+        // Covering a word is worse than being far away.
+        let cost = distance(x, y) + Math.abs(x - aligned) / 16;
+        for (const box of near) {
+          cost +=
+            Math.max(0, Math.min(box.right, x + width) - Math.max(box.left, x)) *
+            Math.max(0, Math.min(box.bottom, y + height) - Math.max(box.top, y));
+        }
+        if (cost < best.cost) best = { x, y, cost };
+      };
+      consider(aligned, around.bottom);
+      consider(aligned, around.top - height);
+      consider(around.right, (top + bottom - height) / 2);
+      consider(around.left - width, (top + bottom - height) / 2);
+      if (best.cost > 0) {
+        for (let y = around.top - height - reach; y <= around.bottom + reach; y += 6) {
+          for (let x = 0; x <= lastLeft; x += 12) consider(x, y);
+          consider(lastLeft, y);
+        }
+      }
+      const { x, y } = best;
+      if (distance(x, y) > 14) {
+        const between = (value: number, low: number, high: number) =>
+          Math.max(low, Math.min(high, value));
+        const fromX = between((around.left + around.right) / 2, x + 6, x + width - 6);
+        const fromY = between((around.top + around.bottom) / 2, y, y + height);
+        const toX = between(fromX, around.left + 4, around.right - 4);
+        const toY = between(fromY, around.top + 4, around.bottom - 4);
+        draw(
+          `M${fromX} ${fromY}Q${(fromX + toX) / 2 + wobble(7)} ${(fromY + toY) / 2 + wobble(7)} ${toX} ${toY}`,
+          mark.ink,
+          1.8,
+        );
+      }
       note.style.left = `${x}px`;
       note.style.top = `${y}px`;
-      written.push({ left: x!, top: y!, right: x! + width, bottom: y! + height });
-      lowest = Math.max(lowest, note.offsetTop + note.offsetHeight + 4);
-    }
+      taken.push({ left: x, top: y, right: x + width, bottom: y + height });
+      lowest = Math.max(lowest, y + height + 4);
+    });
   }
+  // Only now is every stroke in place.
+  for (const writeNote of writeNotes) writeNote();
   return lowest;
 }
 
