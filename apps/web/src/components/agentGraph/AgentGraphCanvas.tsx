@@ -1,4 +1,5 @@
-import type { EnvironmentId, ServerProvider } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { T, useGT, useMessages } from "gt-react";
 import {
   ArrowDownIcon,
@@ -490,7 +491,11 @@ export function AgentGraphCanvas(props: {
                       <>
                         <span aria-hidden>·</span>
                         <span className="shrink-0 tabular-nums">
-                          <AgentElapsed agent={elapsedAgent} compact />
+                          <AgentElapsed
+                            environmentId={props.environmentId}
+                            agent={elapsedAgent}
+                            compact
+                          />
                         </span>
                       </>
                     ) : node.updatedAt ? (

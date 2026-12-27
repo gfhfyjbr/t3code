@@ -17,22 +17,20 @@ import {
   type ThreadSubagentOverviewRow,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { subagentRequest } from "@t3tools/client-runtime/state/threads";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isOrchestrationV2WorkActive,
-  type EnvironmentId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItemStatus,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  type ServerProvider,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
-import { mFallback, msg, type M } from "gt-react";
+import { mSource, msg, type M } from "gt-react";
 
 import type { AgentGraphOrientation } from "../../agentGraphStore";
 
@@ -449,7 +447,7 @@ export function buildAgentGraphModel(input: {
   readonly providersByEnvironment: ReadonlyMap<string, ReadonlyArray<ServerProvider>>;
   readonly resolve?: M;
 }): AgentGraphModel {
-  const resolve = input.resolve ?? mFallback;
+  const resolve = input.resolve ?? mSource;
   const { environmentId, rootThreadId, rootShell, rootProjection, overview } = input;
   const rootNodeId = `thread:${rootThreadId}`;
 

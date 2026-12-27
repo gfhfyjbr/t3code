@@ -1,4 +1,4 @@
-import { mFallback } from "gt-react";
+import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -40,7 +40,7 @@ describe("customContextMenu.logic", () => {
       onReadFromHere,
       editTarget,
       ownerWindow: fakeWindow("MacIntel"),
-      resolve: mFallback,
+      resolve: mSource,
     });
 
     expect(entries.map((entry) => entry.id)).toEqual([
@@ -101,7 +101,7 @@ describe("customContextMenu.logic", () => {
       onReadFromHere: vi.fn(),
       editTarget,
       ownerWindow: fakeWindow("Win32"),
-      resolve: mFallback,
+      resolve: mSource,
     });
     expect(noSelectionEntries.map((entry) => entry.id)).toEqual([
       "cite",
@@ -123,7 +123,7 @@ describe("customContextMenu.logic", () => {
       onAskInSideChat: vi.fn(),
       editTarget,
       ownerWindow: fakeWindow("MacIntel"),
-      resolve: mFallback,
+      resolve: mSource,
     });
     expect(tooLongEntries[0]).toMatchObject({
       id: "cite",
@@ -157,7 +157,7 @@ describe("customContextMenu.logic", () => {
       onAskInSideChat: vi.fn(),
       editTarget,
       ownerWindow: fakeWindow("MacIntel"),
-      resolve: mFallback,
+      resolve: mSource,
     });
 
     expect(entries.map((entry) => entry.id)).toEqual([

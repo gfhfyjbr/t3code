@@ -3,9 +3,10 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 
-import { render } from "../../test/render";
+import { act, render, stubGlobal } from "../../test/render";
 import { SidebarFooter, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./ui/sidebar";
 import { __setClientSettingsForTests } from "../hooks/useSettings";
+import { resetSidebarLayoutStyle, setSidebarLayoutStyle } from "../sidebarLayoutStyleStore";
 
 vi.mock(import("../state/server"), async (original) => {
   const actual = await original();
@@ -49,6 +50,8 @@ describe("sidebar toggle shortcut", () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     document.documentElement.classList.add("wco");
     const previousFontSize = document.documentElement.style.fontSize;
+    // The footer below sits at the window edge, as in the classic layout; cards inset it.
+    setSidebarLayoutStyle("classic");
     try {
       await using screen = await render(
         <AppSidebarLayout>
@@ -94,8 +97,33 @@ describe("sidebar toggle shortcut", () => {
         );
       });
     } finally {
+      resetSidebarLayoutStyle();
       document.documentElement.classList.remove("wco");
       document.documentElement.style.fontSize = previousFontSize;
     }
   });
+});
+
+// regression: #19079
+it("disables macOS window dragging in native fullscreen and restores it on exit", async () => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  let setFullscreen: (fullscreen: boolean) => void;
+  using _bridge = stubGlobal("desktopBridge", {
+    getWindowFullscreenState: () => true,
+    onWindowFullscreenStateChange: (listener: (fullscreen: boolean) => void) => {
+      setFullscreen = listener;
+      return () => {};
+    },
+    onMenuAction: () => () => {},
+  });
+  await using screen = await render(
+    <AppSidebarLayout>
+      <header className="drag-region" />
+    </AppSidebarLayout>,
+  );
+  const titlebar = screen.getByRole("banner").element();
+  const region = () => getComputedStyle(titlebar).getPropertyValue("-webkit-app-region");
+  expect(region()).not.toBe("drag");
+  await act(() => setFullscreen(false));
+  expect(region()).toBe("drag");
 });

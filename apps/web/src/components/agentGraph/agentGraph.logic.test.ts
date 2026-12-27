@@ -3,14 +3,13 @@ import type {
   ThreadSubagentOverviewRow,
   ThreadSubagentsOverview,
 } from "@t3tools/client-runtime/state/thread-subagents";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   OrchestrationV2ConversationMessage,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -65,7 +64,7 @@ function makeShell(overrides: {
       relationshipToParent: overrides.relationshipToParent ?? null,
       sideChat: false,
     },
-    pendingRequests: [],
+    pendingRuntimeRequest: null,
   } as unknown as OrchestrationV2ThreadShell;
 
   return {
