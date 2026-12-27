@@ -27,7 +27,6 @@ import {
 import { flushSync } from "react-dom";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
 import { Badge } from "../ui/badge";
-import { Button } from "../ui/button";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
@@ -54,7 +53,7 @@ import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { useAgentViewEntry } from "../agentGraph/agentViews";
+import { AgentViewButton } from "../agentGraph/AgentViewButton";
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -76,8 +75,8 @@ interface ChatHeaderProps {
   onNewThreadInProject?: (() => void) | undefined;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
-  onOpenAgentView?: (() => void) | undefined;
-  hasActiveSubagents?: boolean | undefined;
+  /** What the thread knows about its subagents. Omitted where the agents overlay cannot open. */
+  agents?: { readonly exist: boolean; readonly active: boolean } | undefined;
 }
 
 function resolveRenameCommit(input: {
@@ -106,12 +105,10 @@ export const ChatHeader = memo(function ChatHeader({
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
-  onOpenAgentView,
-  hasActiveSubagents,
+  agents,
 }: ChatHeaderProps) {
   const gt = useGT();
   const m = useMessages();
-  const agentView = useAgentViewEntry();
   const projects = useProjects();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const iconFallbacks = useProjectIconFallbacks(activeProject, projectGroupingSettings);
@@ -492,27 +489,12 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
-      {onOpenAgentView ? (
-        <div className="shrink-0 [-webkit-app-region:no-drag]">
-          <SharedTooltipTrigger
-            render={
-              <Button
-                aria-label={m(agentView.openLabel)}
-                size="xs"
-                variant="ghost"
-                onClick={onOpenAgentView}
-              />
-            }
-            label={m(agentView.openLabel)}
-            side="bottom"
-          >
-            <agentView.icon className="size-3.5" />
-            <span className="hidden sm:inline">{m(agentView.label)}</span>
-            {hasActiveSubagents ? (
-              <span aria-hidden className="size-1.5 rounded-full bg-info" />
-            ) : null}
-          </SharedTooltipTrigger>
-        </div>
+      {agents ? (
+        <AgentViewButton
+          threadRef={activeThreadRef}
+          hasAgents={agents.exist}
+          hasActiveAgents={agents.active}
+        />
       ) : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>

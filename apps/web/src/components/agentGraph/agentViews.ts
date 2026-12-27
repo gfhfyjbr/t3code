@@ -1,5 +1,5 @@
 import { msg } from "gt-react";
-import { NetworkIcon, SquareKanbanIcon } from "lucide-react";
+import { GalleryVerticalEndIcon, NetworkIcon, SquareKanbanIcon } from "lucide-react";
 
 import { useAgentGraphStore } from "../../agentGraphStore";
 
@@ -11,11 +11,17 @@ export const AGENT_VIEWS = {
     title: msg("Agent graph"),
     openLabel: msg("Open agent graph"),
   },
-  board: {
+  cards: {
+    icon: GalleryVerticalEndIcon,
+    label: msg({ context: "view that lists what agents put on the board" })`Cards`,
+    title: msg("Agent cards"),
+    openLabel: msg("Open agent cards"),
+  },
+  status: {
     icon: SquareKanbanIcon,
-    label: msg({ context: "view that shows agents as cards in status columns" })`Board`,
-    title: msg("Agent board"),
-    openLabel: msg("Open agent board"),
+    label: msg({ context: "view that shows agents as cards in status columns" })`Status`,
+    title: msg("Agent status"),
+    openLabel: msg("Open agent status"),
   },
 } as const;
 

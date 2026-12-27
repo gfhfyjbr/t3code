@@ -21,7 +21,7 @@ import {
   type CommandPaletteActionItem,
   type CommandPaletteSubmenuItem,
 } from "./CommandPalette.logic";
-import { openAgentView } from "../agentGraphStore";
+import { AGENT_VIEW_IDS, openAgentView } from "../agentGraphStore";
 import { openSidebarBackdropDialog } from "../sidebarBackdropStore";
 import {
   hasCustomSidebarCardSizes,
@@ -39,8 +39,9 @@ import { AGENT_VIEWS } from "./agentGraph/agentViews";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 
 const AGENT_VIEW_SEARCH_TERMS = {
-  graph: ["graph", "nodes", "tree", "parent", "visualize"],
-  board: ["board", "kanban", "swarm", "status", "cards", "columns"],
+  graph: ["board", "graph", "nodes", "tree", "parent", "visualize"],
+  cards: ["board", "swarm", "cards", "reports", "questions", "tasks"],
+  status: ["board", "kanban", "status", "columns"],
 } as const;
 
 export const APPEARANCE_OPTIONS = [
@@ -255,7 +256,7 @@ export function useCommandPaletteThemeItems() {
       }
     : null;
 
-  const agentViewItems = (["graph", "board"] as const).map((view): CommandPaletteActionItem => {
+  const agentViewItems = AGENT_VIEW_IDS.map((view): CommandPaletteActionItem => {
     const { icon: Icon, openLabel } = AGENT_VIEWS[view];
     return {
       kind: "action",

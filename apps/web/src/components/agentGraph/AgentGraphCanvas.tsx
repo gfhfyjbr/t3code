@@ -1,9 +1,19 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { BoardArrow, BoardMark } from "@t3tools/contracts/board";
 import { T, useGT } from "gt-react";
 import { ArrowDownIcon, ArrowRightIcon, ArrowUpIcon, ArrowUpRightIcon } from "lucide-react";
-import { type CSSProperties, type PointerEvent, type WheelEvent, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  type CSSProperties,
+  type PointerEvent,
+  type ReactNode,
+  type WheelEvent,
+  useRef,
+  useState,
+} from "react";
 
 import type { AgentGraphOrientation } from "../../agentGraphStore";
+import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import {
   AgentCardActions,
@@ -12,9 +22,11 @@ import {
   AgentRoleBadge,
   type AgentCardActionProps,
 } from "./AgentCard";
+import { BoardArrows, BoardMarks } from "./BoardInk";
 import {
   AGENT_GRAPH_NODE_HEIGHT,
   AGENT_GRAPH_NODE_WIDTH,
+  type AgentGraphBox,
   type AgentGraphEdge,
   type AgentGraphLayout,
   type AgentGraphNode,
@@ -32,14 +44,34 @@ interface CanvasPanSession {
   readonly originY: number;
 }
 
-interface NodeDragSession {
-  readonly nodeId: string;
+/** An agent or a card on the move. */
+interface DragSession {
+  readonly id: string;
   readonly pointerId: number;
   readonly startClientX: number;
   readonly startClientY: number;
   readonly lastClientX: number;
   readonly lastClientY: number;
+  readonly startPan: { readonly x: number; readonly y: number };
   moved: boolean;
+}
+
+interface PinchSession {
+  readonly spread: number;
+  readonly middle: { readonly x: number; readonly y: number };
+  readonly zoom: number;
+  readonly pan: { readonly x: number; readonly y: number };
+}
+
+const clampZoom = (zoom: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
+
+/** How far apart the first two fingers are, and the point between them. */
+function measurePinch(touches: ReadonlyMap<number, { readonly x: number; readonly y: number }>) {
+  const [first, second] = [...touches.values()];
+  return {
+    spread: Math.max(1, Math.hypot(second!.x - first!.x, second!.y - first!.y)),
+    middle: { x: (first!.x + second!.x) / 2, y: (first!.y + second!.y) / 2 },
+  };
 }
 
 function edgeStrokeClass(edge: AgentGraphEdge, selected: boolean): string {
@@ -79,7 +111,15 @@ interface AgentGraphCanvasProps extends AgentCardActionProps {
     nextZoom: number,
     nextPan?: { readonly x: number; readonly y: number },
   ) => void;
-  readonly onNodeDrag: (nodeId: string, deltaX: number, deltaY: number) => void;
+  /** What lies on the canvas next to the agents, by the ids of `layout.items`. */
+  readonly itemContent: ReadonlyMap<string, ReactNode>;
+  readonly arrows: ReadonlyArray<BoardArrow>;
+  /** By card id, or by thread id for an agent. */
+  readonly marksByTarget: ReadonlyMap<string, ReadonlyArray<BoardMark>>;
+  readonly onItemHeight: (id: string, height: number) => void;
+  readonly onOpenItem: (id: string) => void;
+  /** `id` is a node's or an item's. */
+  readonly onDrag: (id: string, deltaX: number, deltaY: number) => void;
   readonly onOpenNodeChat: (node: AgentGraphNode) => void;
   readonly onSelectEdge: (edgeId: string | null) => void;
   readonly onClearSelection: () => void;
@@ -89,9 +129,53 @@ export function AgentGraphCanvas(props: AgentGraphCanvasProps) {
   const gt = useGT();
   const viewportRef = useRef<HTMLDivElement>(null);
   const panSessionRef = useRef<CanvasPanSession | null>(null);
-  const nodeDragRef = useRef<NodeDragSession | null>(null);
+  const dragRef = useRef<DragSession | null>(null);
+  const touchesRef = useRef(new Map<number, { readonly x: number; readonly y: number }>());
+  const pinchRef = useRef<PinchSession | null>(null);
   const [isPanning, setIsPanning] = useState(false);
-  const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+
+  const pointIn = (event: PointerEvent<HTMLDivElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  };
+
+  // The three below run before the handlers of whatever is under the fingers.
+  const handleTouchStart = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType !== "touch") return;
+    const touches = touchesRef.current;
+    if (event.isPrimary) touches.clear();
+    touches.set(event.pointerId, pointIn(event));
+    if (touches.size < 2) return;
+    event.stopPropagation();
+    // A second finger turns whatever the first one had started into a zoom.
+    panSessionRef.current = null;
+    dragRef.current = null;
+    setIsPanning(false);
+    setDraggingId(null);
+    pinchRef.current = { ...measurePinch(touches), zoom: props.zoom, pan: props.pan };
+  };
+
+  const handleTouchMove = (event: PointerEvent<HTMLDivElement>) => {
+    const touches = touchesRef.current;
+    if (!touches.has(event.pointerId)) return;
+    touches.set(event.pointerId, pointIn(event));
+    const pinch = pinchRef.current;
+    if (pinch === null || touches.size < 2) return;
+    event.stopPropagation();
+    const { spread, middle } = measurePinch(touches);
+    const zoom = clampZoom((pinch.zoom * spread) / pinch.spread);
+    const ratio = zoom / pinch.zoom;
+    props.onZoomChange(zoom, {
+      x: middle.x - (pinch.middle.x - pinch.pan.x) * ratio,
+      y: middle.y - (pinch.middle.y - pinch.pan.y) * ratio,
+    });
+  };
+
+  const handleTouchEnd = (event: PointerEvent<HTMLDivElement>) => {
+    touchesRef.current.delete(event.pointerId);
+    if (touchesRef.current.size < 2) pinchRef.current = null;
+  };
 
   const handleViewportPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -133,8 +217,9 @@ export function AgentGraphCanvas(props: AgentGraphCanvasProps) {
     if (event.ctrlKey || event.metaKey) {
       event.preventDefault();
       const rect = viewportRef.current?.getBoundingClientRect();
-      const factor = event.deltaY < 0 ? 1.1 : 0.91;
-      const nextZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, props.zoom * factor));
+      // A trackpad pinch sends many small steps, a mouse wheel few large ones.
+      const step = Math.min(10, Math.max(-10, event.deltaY));
+      const nextZoom = clampZoom(props.zoom * Math.exp(-step / 100));
       if (rect && nextZoom !== props.zoom) {
         const cursorX = event.clientX - rect.left;
         const cursorY = event.clientY - rect.top;
@@ -154,56 +239,73 @@ export function AgentGraphCanvas(props: AgentGraphCanvasProps) {
     });
   };
 
-  const handleNodePointerDown = (node: AgentGraphNode, event: PointerEvent<HTMLDivElement>) => {
+  const startDrag = (id: string, event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
-    if ((event.target as HTMLElement).closest("[data-agent-graph-node-action]")) {
-      return;
-    }
     event.stopPropagation();
-    nodeDragRef.current = {
-      nodeId: node.id,
+    if ((event.target as HTMLElement).closest("[data-agent-graph-node-action]")) return;
+    dragRef.current = {
+      id,
       pointerId: event.pointerId,
       startClientX: event.clientX,
       startClientY: event.clientY,
       lastClientX: event.clientX,
       lastClientY: event.clientY,
+      startPan: props.pan,
       moved: false,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
 
-  const handleNodePointerMove = (node: AgentGraphNode, event: PointerEvent<HTMLDivElement>) => {
-    const drag = nodeDragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId || drag.nodeId !== node.id) return;
+  const moveDrag = (id: string, event: PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId || drag.id !== id) return;
     const totalDistance = Math.hypot(
       event.clientX - drag.startClientX,
       event.clientY - drag.startClientY,
     );
+    // Zoomed in on a phone, cards fill the screen, so a finger on one moves the canvas instead.
+    const pans = event.pointerType === "touch";
     if (!drag.moved && totalDistance >= DRAG_THRESHOLD_PX) {
       drag.moved = true;
-      setDraggingNodeId(node.id);
+      if (!pans) setDraggingId(id);
     }
     if (!drag.moved) return;
+    if (pans) {
+      props.onPanChange({
+        x: drag.startPan.x + event.clientX - drag.startClientX,
+        y: drag.startPan.y + event.clientY - drag.startClientY,
+      });
+      return;
+    }
     const deltaX = (event.clientX - drag.lastClientX) / props.zoom;
     const deltaY = (event.clientY - drag.lastClientY) / props.zoom;
-    nodeDragRef.current = {
+    dragRef.current = {
       ...drag,
       lastClientX: event.clientX,
       lastClientY: event.clientY,
     };
-    props.onNodeDrag(node.id, deltaX, deltaY);
+    props.onDrag(id, deltaX, deltaY);
   };
 
-  const handleNodePointerUp = (node: AgentGraphNode, event: PointerEvent<HTMLDivElement>) => {
-    const drag = nodeDragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId || drag.nodeId !== node.id) return;
-    const wasDrag = drag.moved;
-    nodeDragRef.current = null;
-    setDraggingNodeId(null);
-    if (!wasDrag) {
-      props.onOpenNodeChat(node);
-    }
+  /** A press that did not move is a click. */
+  const endDrag = (id: string, event: PointerEvent<HTMLDivElement>, onClick: () => void) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId || drag.id !== id) return;
+    dragRef.current = null;
+    setDraggingId(null);
+    if (!drag.moved && event.type === "pointerup") onClick();
   };
+
+  const boxes = new Map<string, AgentGraphBox>(props.layout.items.map((item) => [item.id, item]));
+  for (const { node, x, y } of props.layout.nodes) {
+    if (node.threadId === null) continue;
+    boxes.set(node.threadId, {
+      x,
+      y,
+      width: AGENT_GRAPH_NODE_WIDTH,
+      height: AGENT_GRAPH_NODE_HEIGHT,
+    });
+  }
 
   const gridSpacing = Math.max(12, Math.round(24 * props.zoom));
   const dotGridStyle: CSSProperties = {
@@ -224,17 +326,29 @@ export function AgentGraphCanvas(props: AgentGraphCanvasProps) {
       ref={viewportRef}
       data-testid="agent-graph-canvas"
       className={cn(
-        "relative min-h-0 flex-1 overflow-hidden bg-background select-none",
+        "relative min-h-0 flex-1 touch-none overflow-hidden bg-background select-none",
         isPanning ? "cursor-grabbing" : "cursor-grab",
       )}
       style={dotGridStyle}
       onPointerCancel={handleViewportPointerUp}
+      onPointerCancelCapture={handleTouchEnd}
       onPointerDown={handleViewportPointerDown}
+      onPointerDownCapture={handleTouchStart}
       onPointerMove={handleViewportPointerMove}
+      onPointerMoveCapture={handleTouchMove}
+      onPointerUpCapture={handleTouchEnd}
       onPointerUp={handleViewportPointerUp}
       onWheel={handleWheel}
     >
       <div className="relative" style={stageTransformStyle}>
+        {[...props.layout.desks].map(([nodeId, desk]) => (
+          <div
+            key={nodeId}
+            aria-hidden
+            className="pointer-events-none absolute rounded-3xl border border-border/60 bg-muted/35"
+            style={{ left: desk.x, top: desk.y, width: desk.width, height: desk.height }}
+          />
+        ))}
         <svg
           aria-hidden
           className="pointer-events-none absolute inset-0 overflow-visible"
@@ -357,7 +471,7 @@ export function AgentGraphCanvas(props: AgentGraphCanvasProps) {
 
         {props.layout.nodes.map(({ node, x, y }) => {
           const selected = props.selectedNodeId === node.id;
-          const isDragging = draggingNodeId === node.id;
+          const isDragging = draggingId === node.id;
           const canOpenChat = node.threadId !== null || node.remoteChild !== null;
           const nodeStyle: CSSProperties = {
             left: `${x}px`,
@@ -380,10 +494,10 @@ export function AgentGraphCanvas(props: AgentGraphCanvasProps) {
                   props.onOpenNodeChat(node);
                 }
               }}
-              onPointerCancel={(event) => handleNodePointerUp(node, event)}
-              onPointerDown={(event) => handleNodePointerDown(node, event)}
-              onPointerMove={(event) => handleNodePointerMove(node, event)}
-              onPointerUp={(event) => handleNodePointerUp(node, event)}
+              onPointerCancel={(event) => endDrag(node.id, event, () => {})}
+              onPointerDown={(event) => startDrag(node.id, event)}
+              onPointerMove={(event) => moveDrag(node.id, event)}
+              onPointerUp={(event) => endDrag(node.id, event, () => props.onOpenNodeChat(node))}
               className={cn(
                 "group/graph-node absolute z-20 flex cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border bg-card p-2.5 text-left shadow-sm transition-[border-color,box-shadow] outline-none hover:border-foreground/30 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                 nodeCardBorderClass(node, selected),
@@ -431,7 +545,61 @@ export function AgentGraphCanvas(props: AgentGraphCanvasProps) {
             </div>
           );
         })}
+
+        {props.layout.items.map(({ id, x, y, width }) => (
+          <DeskItem
+            key={id}
+            id={id}
+            className={cn(draggingId === id && "z-30 cursor-grabbing")}
+            style={{ left: x, top: y, width }}
+            onHeight={props.onItemHeight}
+            onPointerCancel={(event) => endDrag(id, event, () => {})}
+            onPointerDown={(event) => startDrag(id, event)}
+            onPointerMove={(event) => moveDrag(id, event)}
+            onPointerUp={(event) => endDrag(id, event, () => props.onOpenItem(id))}
+          >
+            {props.itemContent.get(id)}
+          </DeskItem>
+        ))}
+
+        {props.layout.nodes.map(({ node, x, y }) => {
+          const marks = node.threadId === null ? undefined : props.marksByTarget.get(node.threadId);
+          return marks === undefined ? null : (
+            <div
+              key={`marks:${node.id}`}
+              className="pointer-events-none absolute z-30"
+              style={{ left: x, top: y, width: AGENT_GRAPH_NODE_WIDTH }}
+            >
+              <div style={{ height: AGENT_GRAPH_NODE_HEIGHT }} />
+              <BoardMarks marks={marks} />
+            </div>
+          );
+        })}
+        <BoardArrows arrows={props.arrows} boxes={boxes} />
       </div>
     </div>
+  );
+}
+
+function DeskItem({
+  id,
+  onHeight,
+  className,
+  ...props
+}: Omit<ComponentProps<"div">, "id" | "ref"> & {
+  readonly id: string;
+  readonly onHeight: (id: string, height: number) => void;
+}) {
+  // The layout needs the height before the canvas scales it.
+  const measure = (element: HTMLDivElement) =>
+    observeResize(element, () => onHeight(id, element.offsetHeight));
+  return (
+    <div
+      ref={measure}
+      data-agent-graph-interactive=""
+      data-agent-graph-item={id}
+      className={cn("absolute z-20 cursor-pointer", className)}
+      {...props}
+    />
   );
 }

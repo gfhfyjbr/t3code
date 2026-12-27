@@ -1,3 +1,4 @@
+import { sessionThreadId } from "@t3tools/client-runtime/board";
 import { shellRuntime, type EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   formatSubagentDisplayTitle,
@@ -51,6 +52,10 @@ const LEFT_RIGHT_GRID_COL_GAP = 64;
 const LEFT_RIGHT_Y_GAP = 22;
 const GRID_RAIL_OFFSET = 28;
 const LAYOUT_PADDING = 48;
+const DESK_GAP = 18;
+const DESK_PADDING = 14;
+const DESK_COLUMN_HEIGHT = 700;
+const DESK_ROW_WIDTH = 960;
 
 export type AgentGraphNodeKind = "root" | "subagent" | "workflow" | "workflow_member" | "remote";
 
@@ -150,9 +155,26 @@ export interface PositionedAgentGraphEdge {
   readonly targetY: number;
 }
 
+/** A card that lies next to an agent. Its id is also its key in the layout's `offsets`. */
+export interface AgentDeskItem {
+  readonly id: string;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface AgentGraphBox {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
 export interface AgentGraphLayout {
   readonly nodes: ReadonlyArray<PositionedAgentGraphNode>;
   readonly edges: ReadonlyArray<PositionedAgentGraphEdge>;
+  readonly items: ReadonlyArray<AgentDeskItem & AgentGraphBox>;
+  /** The area an agent shares with its cards, by node id. An agent without cards has none. */
+  readonly desks: ReadonlyMap<string, AgentGraphBox>;
   readonly width: number;
   readonly height: number;
   readonly bounds: {
@@ -291,20 +313,7 @@ export function resolveRootThreadIdFromShells(
       byId.set(shell.id, shell);
     }
   }
-  const initial = byId.get(threadId);
-  if (initial?.source.lineage.rootThreadId) {
-    return initial.source.lineage.rootThreadId;
-  }
-  const seen = new Set<ThreadId>();
-  let currentId = threadId;
-  while (!seen.has(currentId)) {
-    seen.add(currentId);
-    const current = byId.get(currentId);
-    const parentId = current?.source.lineage.parentThreadId ?? null;
-    if (parentId === null || !byId.has(parentId)) break;
-    currentId = parentId;
-  }
-  return currentId;
+  return sessionThreadId(threadId, (id) => byId.get(id)?.source.lineage);
 }
 
 export function collectAgentFamilyRoots(
@@ -324,7 +333,10 @@ export function collectAgentFamilyRoots(
       shell.source.lineage.relationshipToParent === "subagent" &&
       shell.source.lineage.sideChat !== true
     ) {
-      const rootId = shell.source.lineage.rootThreadId;
+      const rootId = sessionThreadId(
+        shell.id,
+        (id) => byEnvAndId.get(`${shell.environmentId}:${id}`)?.source.lineage,
+      );
       if (rootId !== shell.id) {
         const rootKey = `${shell.environmentId}:${rootId}`;
         childCountByRootKey.set(rootKey, (childCountByRootKey.get(rootKey) ?? 0) + 1);
@@ -1124,13 +1136,89 @@ type GridEdgeRoute =
       readonly colBusX: number;
     };
 
+interface AgentDesk {
+  readonly width: number;
+  readonly height: number;
+  readonly nodeX: number;
+  readonly nodeY: number;
+  /** Placed from the agent's own corner. */
+  readonly items: ReadonlyArray<AgentDeskItem & AgentGraphBox>;
+}
+
+const BARE_DESK: AgentDesk = {
+  width: AGENT_GRAPH_NODE_WIDTH,
+  height: AGENT_GRAPH_NODE_HEIGHT,
+  nodeX: 0,
+  nodeY: 0,
+  items: [],
+};
+
+/** Puts an agent's cards beside it in columns, or below it in rows, clear of where its edges leave. */
+function arrangeDesk(
+  items: ReadonlyArray<AgentDeskItem>,
+  orientation: AgentGraphOrientation,
+): AgentDesk {
+  if (items.length === 0) return BARE_DESK;
+  const inColumns = orientation === "top-down";
+  const limit = inColumns ? DESK_COLUMN_HEIGHT : DESK_ROW_WIDTH;
+  let lineStart = (inColumns ? AGENT_GRAPH_NODE_WIDTH : AGENT_GRAPH_NODE_HEIGHT) + DESK_GAP;
+  let lineThickness = 0;
+  let cursor = 0;
+  let longest = 0;
+  const placed = items.map((item) => {
+    const [length, thickness] = inColumns ? [item.height, item.width] : [item.width, item.height];
+    if (cursor > 0 && cursor + length > limit) {
+      lineStart += lineThickness + DESK_GAP;
+      lineThickness = 0;
+      cursor = 0;
+    }
+    const spot = inColumns ? { x: lineStart, y: cursor } : { x: cursor, y: lineStart };
+    lineThickness = Math.max(lineThickness, thickness);
+    longest = Math.max(longest, cursor + length);
+    cursor += length + DESK_GAP;
+    return { ...item, ...spot };
+  });
+  const across = lineStart + lineThickness + DESK_PADDING * 2;
+  return inColumns
+    ? {
+        width: across,
+        height: Math.max(AGENT_GRAPH_NODE_HEIGHT, longest),
+        nodeX: DESK_PADDING,
+        nodeY: 0,
+        items: placed,
+      }
+    : {
+        width: Math.max(AGENT_GRAPH_NODE_WIDTH, longest),
+        height: across,
+        nodeX: 0,
+        nodeY: DESK_PADDING,
+        items: placed,
+      };
+}
+
+function boxAround(boxes: ReadonlyArray<AgentGraphBox>, padding: number): AgentGraphBox {
+  const x = Math.min(...boxes.map((box) => box.x)) - padding;
+  const y = Math.min(...boxes.map((box) => box.y)) - padding;
+  return {
+    x,
+    y,
+    width: Math.max(...boxes.map((box) => box.x + box.width)) + padding - x,
+    height: Math.max(...boxes.map((box) => box.y + box.height)) + padding - y,
+  };
+}
+
 function chooseGridLineCount(input: {
-  readonly count: number;
+  readonly desks: ReadonlyArray<AgentDesk>;
   readonly orientation: AgentGraphOrientation;
   readonly viewport?: { readonly width: number; readonly height: number } | null | undefined;
 }): number {
-  const { count, orientation, viewport } = input;
-  if (count < GRID_WRAP_THRESHOLD) return count;
+  const { desks, orientation, viewport } = input;
+  const count = desks.length;
+  // Agents with cards are so wide that two rows of them can already be easier to look at.
+  const bare = desks.every((desk) => desk.items.length === 0);
+  if (count < (bare ? GRID_WRAP_THRESHOLD : 3)) return count;
+  const cellWidth = desks.reduce((sum, desk) => sum + desk.width, 0) / count;
+  const cellHeight = desks.reduce((sum, desk) => sum + desk.height, 0) / count;
 
   const availW = Math.max(360, (viewport?.width ?? 960) - LAYOUT_PADDING * 2);
   const availH = Math.max(320, (viewport?.height ?? 680) - LAYOUT_PADDING * 2);
@@ -1143,20 +1231,18 @@ function chooseGridLineCount(input: {
     const secondary = Math.ceil(count / primary);
     const estWidth =
       orientation === "top-down"
-        ? primary * AGENT_GRAPH_NODE_WIDTH + (primary - 1) * TOP_DOWN_X_GAP + GRID_RAIL_OFFSET * 2
+        ? primary * cellWidth + (primary - 1) * TOP_DOWN_X_GAP + GRID_RAIL_OFFSET * 2
         : AGENT_GRAPH_NODE_WIDTH +
           LEFT_RIGHT_X_GAP +
-          secondary * AGENT_GRAPH_NODE_WIDTH +
+          secondary * cellWidth +
           (secondary - 1) * LEFT_RIGHT_GRID_COL_GAP;
     const estHeight =
       orientation === "top-down"
         ? AGENT_GRAPH_NODE_HEIGHT +
           TOP_DOWN_Y_GAP +
-          secondary * AGENT_GRAPH_NODE_HEIGHT +
+          secondary * cellHeight +
           (secondary - 1) * TOP_DOWN_GRID_ROW_GAP
-        : primary * AGENT_GRAPH_NODE_HEIGHT +
-          (primary - 1) * LEFT_RIGHT_Y_GAP +
-          GRID_RAIL_OFFSET * 2;
+        : primary * cellHeight + (primary - 1) * LEFT_RIGHT_Y_GAP + GRID_RAIL_OFFSET * 2;
 
     const fitScale = Math.min(1, availW / estWidth, availH / estHeight);
     const remainder = count % primary;
@@ -1171,7 +1257,11 @@ function chooseGridLineCount(input: {
   return bestLines;
 }
 
-function cubicBezierAt(p0: number, p1: number, p2: number, p3: number, t: number): number {
+/** When the agent came to be, unlike `startedAt`, which moves on with every run. */
+const arrivedAtMs = ({ overviewRow }: AgentGraphNode) =>
+  utcToMs(overviewRow?.childShell?.createdAt ?? overviewRow?.subagent?.startedAt);
+
+export function cubicBezierAt(p0: number, p1: number, p2: number, p3: number, t: number): number {
   const u = 1 - t;
   return u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3;
 }
@@ -1251,12 +1341,16 @@ export function layoutAgentGraph(input: {
   readonly orientation: AgentGraphOrientation;
   readonly offsets?: ReadonlyMap<string, { readonly x: number; readonly y: number }>;
   readonly viewport?: { readonly width: number; readonly height: number } | null;
+  /** The cards of each agent, by node id. */
+  readonly items?: ReadonlyMap<string, ReadonlyArray<AgentDeskItem>>;
 }): AgentGraphLayout {
-  const { nodes, edges, orientation, offsets, viewport } = input;
+  const { nodes, edges, orientation, offsets, viewport, items } = input;
   if (nodes.length === 0) {
     return {
       nodes: [],
       edges: [],
+      items: [],
+      desks: new Map(),
       width: 640,
       height: 400,
       bounds: { minX: 0, minY: 0, maxX: 640, maxY: 400 },
@@ -1276,38 +1370,41 @@ export function layoutAgentGraph(input: {
       else childrenByParent.set(node.parentId, [node]);
     }
   }
+  if (items !== undefined && items.size > 0) {
+    // The nodes come with the most recently active first. Cards would trade places all the time.
+    for (const siblings of childrenByParent.values()) {
+      siblings.sort((left, right) => arrivedAtMs(left) - arrivedAtMs(right));
+    }
+  }
+
+  const desksById = new Map(
+    nodes.map((node) => [node.id, arrangeDesk(items?.get(node.id) ?? [], orientation)]),
+  );
+  const deskOf = (id: string) => desksById.get(id) ?? BARE_DESK;
 
   const metricsById = new Map<string, SubtreeMetrics>();
   const measure = (node: AgentGraphNode, visiting: Set<string>): SubtreeMetrics => {
     const cached = metricsById.get(node.id);
     if (cached) return cached;
-    if (visiting.has(node.id)) {
-      return {
-        width: AGENT_GRAPH_NODE_WIDTH,
-        height: AGENT_GRAPH_NODE_HEIGHT,
-        anchorX: 0,
-        anchorY: 0,
-        primaryLines: 1,
-        wrapped: false,
-      };
-    }
+    const desk = deskOf(node.id);
+    const leaf: SubtreeMetrics = {
+      width: desk.width,
+      height: desk.height,
+      anchorX: 0,
+      anchorY: 0,
+      primaryLines: 1,
+      wrapped: false,
+    };
+    if (visiting.has(node.id)) return leaf;
     visiting.add(node.id);
     const children = childrenByParent.get(node.id) ?? [];
     if (children.length === 0) {
-      const leaf: SubtreeMetrics = {
-        width: AGENT_GRAPH_NODE_WIDTH,
-        height: AGENT_GRAPH_NODE_HEIGHT,
-        anchorX: 0,
-        anchorY: 0,
-        primaryLines: 1,
-        wrapped: false,
-      };
       metricsById.set(node.id, leaf);
       return leaf;
     }
 
     const primaryLines = chooseGridLineCount({
-      count: children.length,
+      desks: children.map((child) => deskOf(child.id)),
       orientation,
       viewport,
     });
@@ -1333,12 +1430,12 @@ export function layoutAgentGraph(input: {
         rowsHeight += rowHeight;
       }
       const railMargin = wrapped ? GRID_RAIL_OFFSET : 0;
-      const width = Math.max(AGENT_GRAPH_NODE_WIDTH, maxRowWidth + railMargin * 2);
-      const height = AGENT_GRAPH_NODE_HEIGHT + TOP_DOWN_Y_GAP + rowsHeight;
+      const width = Math.max(desk.width, maxRowWidth + railMargin * 2);
+      const height = desk.height + TOP_DOWN_Y_GAP + rowsHeight;
       const result: SubtreeMetrics = {
         width,
         height,
-        anchorX: (width - AGENT_GRAPH_NODE_WIDTH) / 2,
+        anchorX: (width - desk.width) / 2,
         anchorY: 0,
         primaryLines,
         wrapped,
@@ -1365,13 +1462,13 @@ export function layoutAgentGraph(input: {
       colsWidth += colWidth;
     }
     const railMargin = wrapped ? GRID_RAIL_OFFSET : 0;
-    const height = Math.max(AGENT_GRAPH_NODE_HEIGHT, maxColHeight + railMargin * 2);
-    const width = AGENT_GRAPH_NODE_WIDTH + LEFT_RIGHT_X_GAP + colsWidth;
+    const height = Math.max(desk.height, maxColHeight + railMargin * 2);
+    const width = desk.width + LEFT_RIGHT_X_GAP + colsWidth;
     const result: SubtreeMetrics = {
       width,
       height,
       anchorX: 0,
-      anchorY: (height - AGENT_GRAPH_NODE_HEIGHT) / 2,
+      anchorY: (height - desk.height) / 2,
       primaryLines,
       wrapped,
     };
@@ -1389,9 +1486,10 @@ export function layoutAgentGraph(input: {
   const place = (node: AgentGraphNode, boxX: number, boxY: number, visited: Set<string>) => {
     if (visited.has(node.id)) return;
     visited.add(node.id);
+    const desk = deskOf(node.id);
     const metrics = metricsById.get(node.id) ?? {
-      width: AGENT_GRAPH_NODE_WIDTH,
-      height: AGENT_GRAPH_NODE_HEIGHT,
+      width: desk.width,
+      height: desk.height,
       anchorX: 0,
       anchorY: 0,
       primaryLines: 1,
@@ -1401,8 +1499,8 @@ export function layoutAgentGraph(input: {
     const baseY = boxY + metrics.anchorY;
     const manual = offsets?.get(node.id);
     positionById.set(node.id, {
-      x: baseX + (manual?.x ?? 0),
-      y: baseY + (manual?.y ?? 0),
+      x: baseX + desk.nodeX + (manual?.x ?? 0),
+      y: baseY + desk.nodeY + (manual?.y ?? 0),
     });
 
     const children = childrenByParent.get(node.id) ?? [];
@@ -1437,9 +1535,9 @@ export function layoutAgentGraph(input: {
       const gridRightX = gridLeftX + maxRowWidth;
       const railLeftX = gridLeftX - GRID_RAIL_OFFSET;
       const railRightX = gridRightX + GRID_RAIL_OFFSET;
-      const trunkY = baseY + AGENT_GRAPH_NODE_HEIGHT + 18;
+      const trunkY = baseY + desk.height + 18;
 
-      let rowTopY = baseY + AGENT_GRAPH_NODE_HEIGHT + TOP_DOWN_Y_GAP;
+      let rowTopY = baseY + desk.height + TOP_DOWN_Y_GAP;
       for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
         const row = rows[rowIndex]!;
         let cursorX = boxX + (metrics.width - row.width) / 2;
@@ -1489,9 +1587,9 @@ export function layoutAgentGraph(input: {
     const gridBottomY = gridTopY + maxColHeight;
     const railTopY = gridTopY - GRID_RAIL_OFFSET;
     const railBottomY = gridBottomY + GRID_RAIL_OFFSET;
-    const trunkX = baseX + AGENT_GRAPH_NODE_WIDTH + 18;
+    const trunkX = baseX + desk.width + 18;
 
-    let colLeftX = baseX + AGENT_GRAPH_NODE_WIDTH + LEFT_RIGHT_X_GAP;
+    let colLeftX = baseX + desk.width + LEFT_RIGHT_X_GAP;
     for (let colIndex = 0; colIndex < cols.length; colIndex += 1) {
       const col = cols[colIndex]!;
       let cursorY = boxY + (metrics.height - col.height) / 2;
@@ -1531,12 +1629,36 @@ export function layoutAgentGraph(input: {
   let maxX = Number.NEGATIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
 
+  const cover = (box: AgentGraphBox) => {
+    minX = Math.min(minX, box.x);
+    minY = Math.min(minY, box.y);
+    maxX = Math.max(maxX, box.x + box.width);
+    maxY = Math.max(maxY, box.y + box.height);
+  };
+  const positionedItems: Array<AgentDeskItem & AgentGraphBox> = [];
+  const desks = new Map<string, AgentGraphBox>();
   const positionedNodes: PositionedAgentGraphNode[] = nodes.map((node) => {
     const pos = positionById.get(node.id) ?? { x: LAYOUT_PADDING, y: LAYOUT_PADDING };
-    minX = Math.min(minX, pos.x);
-    minY = Math.min(minY, pos.y);
-    maxX = Math.max(maxX, pos.x + AGENT_GRAPH_NODE_WIDTH);
-    maxY = Math.max(maxY, pos.y + AGENT_GRAPH_NODE_HEIGHT);
+    const nodeBox = { ...pos, width: AGENT_GRAPH_NODE_WIDTH, height: AGENT_GRAPH_NODE_HEIGHT };
+    cover(nodeBox);
+    const together: AgentGraphBox[] = [nodeBox];
+    for (const item of deskOf(node.id).items) {
+      const manual = offsets?.get(item.id);
+      const placed = {
+        ...item,
+        x: pos.x + item.x + (manual?.x ?? 0),
+        y: pos.y + item.y + (manual?.y ?? 0),
+      };
+      positionedItems.push(placed);
+      cover(placed);
+      // A card moved by hand has left the desk.
+      if (manual === undefined) together.push(placed);
+    }
+    if (together.length > 1) {
+      const deskBox = boxAround(together, DESK_PADDING);
+      desks.set(node.id, deskBox);
+      cover(deskBox);
+    }
     return { node, x: pos.x, y: pos.y };
   });
 
@@ -1578,13 +1700,15 @@ export function layoutAgentGraph(input: {
           targetY,
         });
       } else {
-        const curve = Math.max(32, Math.abs(targetY - sourceY) * 0.48);
-        const path = `M ${sourceX} ${sourceY} C ${sourceX} ${sourceY + curve}, ${targetX} ${targetY - curve}, ${targetX} ${targetY}`;
+        // Straight past the agent's own cards first.
+        const exitY = source.y + deskOf(edge.sourceId).height;
+        const curve = Math.max(32, Math.abs(targetY - exitY) * 0.48);
+        const path = `M ${sourceX} ${sourceY} ${exitY > sourceY ? `L ${sourceX} ${exitY} ` : ""}C ${sourceX} ${exitY + curve}, ${targetX} ${targetY - curve}, ${targetX} ${targetY}`;
         positionedEdges.push({
           edge,
           path,
           midX: cubicBezierAt(sourceX, sourceX, targetX, targetX, 0.62),
-          midY: cubicBezierAt(sourceY, sourceY + curve, targetY - curve, targetY, 0.62),
+          midY: cubicBezierAt(exitY, exitY + curve, targetY - curve, targetY, 0.62),
           sourceX,
           sourceY,
           targetX,
@@ -1619,12 +1743,13 @@ export function layoutAgentGraph(input: {
           targetY,
         });
       } else {
-        const curve = Math.max(36, Math.abs(targetX - sourceX) * 0.48);
-        const path = `M ${sourceX} ${sourceY} C ${sourceX + curve} ${sourceY}, ${targetX - curve} ${targetY}, ${targetX} ${targetY}`;
+        const exitX = source.x + deskOf(edge.sourceId).width;
+        const curve = Math.max(36, Math.abs(targetX - exitX) * 0.48);
+        const path = `M ${sourceX} ${sourceY} ${exitX > sourceX ? `L ${exitX} ${sourceY} ` : ""}C ${exitX + curve} ${sourceY}, ${targetX - curve} ${targetY}, ${targetX} ${targetY}`;
         positionedEdges.push({
           edge,
           path,
-          midX: cubicBezierAt(sourceX, sourceX + curve, targetX - curve, targetX, 0.62),
+          midX: cubicBezierAt(exitX, exitX + curve, targetX - curve, targetX, 0.62),
           midY: cubicBezierAt(sourceY, sourceY, targetY, targetY, 0.62),
           sourceX,
           sourceY,
@@ -1638,6 +1763,8 @@ export function layoutAgentGraph(input: {
   return {
     nodes: positionedNodes,
     edges: positionedEdges,
+    items: positionedItems,
+    desks,
     width: Math.max(640, maxX + LAYOUT_PADDING),
     height: Math.max(420, maxY + LAYOUT_PADDING),
     bounds: {

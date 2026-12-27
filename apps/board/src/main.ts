@@ -18,11 +18,17 @@ import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import * as HttpRouter from "effect/http/HttpRouter";
 
+import * as AgentCalls from "./AgentCalls.ts";
 import * as BoardConfig from "./BoardConfig.ts";
+import * as BoardRoutes from "./boardHttp.ts";
+import * as Boards from "./Boards.ts";
+import * as FreeTasks from "./FreeTasks.ts";
 import * as BoardHttp from "./http.ts";
 import * as LaunchAgent from "./launchAgent.ts";
+import * as Mcp from "./mcp.ts";
 import * as PhoneSignIn from "./PhoneSignIn.ts";
 import * as T3 from "./T3.ts";
+import * as UserActions from "./UserActions.ts";
 
 const flags = {
   dataDir: Flag.String("data-dir").pipe(
@@ -70,12 +76,18 @@ const layerServices = PhoneSignIn.layer.pipe(
   Layer.provideMerge(NodeCrypto.layer),
 );
 
+const layerBoards = Layer.mergeAll(AgentCalls.layer, UserActions.layer).pipe(
+  Layer.provideMerge(FreeTasks.layer),
+  Layer.provideMerge(Boards.layer),
+);
+
 const layerServer = Layer.unwrap(
   Effect.gen(function* () {
     const { port } = yield* BoardConfig.BoardConfig;
     const layerRoutes = Layer.mergeAll(
       BoardHttp.layerOwnPagesOnly,
       BoardHttp.layerOpen,
+      BoardRoutes.layer,
       BoardHttp.layerT3Routes,
       BoardHttp.layerWebClient,
     );
@@ -91,7 +103,25 @@ const layerServer = Layer.unwrap(
 const serve = Command.make("serve", flags).pipe(
   Command.withDescription("Run the board service in this terminal."),
   Command.withHandler((input) =>
-    Layer.launch(layerServer.pipe(Layer.provide(layerServices), Layer.provide(layerConfig(input)))),
+    Layer.launch(
+      layerServer.pipe(
+        Layer.provide(layerBoards),
+        Layer.provide(layerServices),
+        Layer.provide(layerConfig(input)),
+      ),
+    ),
+  ),
+);
+
+const mcp = Command.make("mcp", flags).pipe(
+  Command.withDescription("The agents' board tools, over standard input. T3 Code starts this."),
+  Command.withHandler((input) =>
+    Layer.launch(
+      Mcp.layer.pipe(
+        Layer.provide(NodeHttpClient.layerNodeHttp),
+        Layer.provide(layerConfig(input)),
+      ),
+    ),
   ),
 );
 
@@ -148,8 +178,10 @@ const link = Command.make("link", flags).pipe(
 );
 
 const command = Command.make("board").pipe(
-  Command.withDescription("The board service: our own web client on the phone."),
-  Command.withSubcommands([serve, install, uninstall, link]),
+  Command.withDescription(
+    "The board service: agents' boards, and our own web client on the phone.",
+  ),
+  Command.withSubcommands([serve, install, uninstall, link, mcp]),
 );
 
 if (import.meta.main) {

@@ -22,7 +22,7 @@ import {
   layoutAgentGraph,
   resolveRootThreadIdFromShells,
 } from "./agentGraph.logic";
-import { agentBoardColumns } from "./agentBoard.logic";
+import { agentStatusColumns } from "./agentStatusColumns.logic";
 
 const ENV_ID = "env-1" as EnvironmentId;
 const ROOT_ID = "thread-root" as ThreadId;
@@ -410,7 +410,7 @@ describe("agentGraph.logic", () => {
         providersByEnvironment: new Map(),
       });
       return Object.fromEntries(
-        agentBoardColumns(nodes).map((column) => [
+        agentStatusColumns(nodes).map((column) => [
           column.id,
           column.nodes.map((node) => node.title),
         ]),

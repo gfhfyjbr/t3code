@@ -5,7 +5,16 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { resolveStorage } from "./lib/storage";
 
 export type AgentGraphOrientation = "top-down" | "left-right";
-export type AgentView = "graph" | "board";
+
+/**
+ * The graph with every agent's cards around it, those cards as one list, and the agents in columns by
+ * status.
+ */
+export const AGENT_VIEW_IDS = ["graph", "cards", "status"] as const;
+export type AgentView = (typeof AGENT_VIEW_IDS)[number];
+
+export const isAgentView = (value: unknown): value is AgentView =>
+  AGENT_VIEW_IDS.some((id) => id === value);
 
 interface AgentGraphStoreState {
   readonly open: boolean;
@@ -44,10 +53,10 @@ export const useAgentGraphStore = create<AgentGraphStoreState>()(
         resolveStorage(typeof window === "undefined" ? undefined : window.localStorage),
       ),
       partialize: (state) => ({ view: state.view }),
-      merge: (persisted, current) => ({
-        ...current,
-        view: (persisted as { view?: unknown } | undefined)?.view === "board" ? "board" : "graph",
-      }),
+      merge: (persisted, current) => {
+        const saved = (persisted as { view?: unknown } | undefined)?.view;
+        return isAgentView(saved) ? { ...current, view: saved } : current;
+      },
     },
   ),
 );
@@ -59,4 +68,9 @@ export function openAgentView(focusRef?: ScopedThreadRef | null, view?: AgentVie
 
 export function closeAgentView(): void {
   useAgentGraphStore.getState().closeView();
+}
+
+// Agents end their replies with a link to the board, and the board service sends it here.
+if (typeof window !== "undefined" && window.location.hash === "#board") {
+  openAgentView(null, window.matchMedia("(max-width: 639px)").matches ? "cards" : "graph");
 }

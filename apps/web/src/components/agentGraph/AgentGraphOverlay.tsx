@@ -4,6 +4,7 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { deriveThreadSubagentsOverview } from "@t3tools/client-runtime/state/thread-subagents";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { BoardMark } from "@t3tools/contracts/board";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import { useNavigate, useRouter } from "@tanstack/react-router";
@@ -19,14 +20,20 @@ import {
   Rows3Icon,
   Columns3Icon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
-import { closeAgentView, useAgentGraphStore } from "../../agentGraphStore";
+import {
+  AGENT_VIEW_IDS,
+  closeAgentView,
+  isAgentView,
+  useAgentGraphStore,
+} from "../../agentGraphStore";
 import { isElectron } from "../../env";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { WORKSPACE_CARD_CLASS } from "../../workspaceCard";
+import { useSessionBoard } from "../../state/board";
 import {
   useDescendantSubagentShells,
   useHiddenThreadKeys,
@@ -54,9 +61,12 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import { AgentBoard } from "./AgentBoard";
 import { AgentGraphCanvas } from "./AgentGraphCanvas";
 import { AgentGraphMessageFeed } from "./AgentGraphMessageFeed";
+import { AgentStatusColumns } from "./AgentStatusColumns";
+import { BoardCardDialog, BoardCardView } from "./BoardCard";
+import { BoardFeed } from "./BoardFeed";
+import { BoardTasks } from "./BoardTasks";
 import {
   buildAgentGraphModel,
   collectAgentFamilyRoots,
@@ -66,8 +76,11 @@ import {
   type AgentGraphNode,
 } from "./agentGraph.logic";
 import { AGENT_VIEWS, useAgentViewEntry } from "./agentViews";
+import { BOARD_TASKS_ID, cardsByNode, shownCards } from "./board.logic";
+import { useActOnBoard } from "./useActOnBoard";
 
 const MAX_LIVE_CHILD_SUBSCRIPTIONS = 12;
+const NO_MARKS: ReadonlyArray<BoardMark> = [];
 
 const childProjectionsAtomFamily = Atom.family((key: string) =>
   Atom.make((get) => {
@@ -147,10 +160,12 @@ function AgentGraphRemoteNodeNavigator({
 function FocusedAgentGraphView({
   rootRef,
   familyOptions,
+  threadTitleOf,
   onSelectRoot,
 }: {
   readonly rootRef: ScopedThreadRef;
   readonly familyOptions: ReturnType<typeof collectAgentFamilyRoots>;
+  readonly threadTitleOf: (threadId: ThreadId) => string | null;
   readonly onSelectRoot: (ref: ScopedThreadRef) => void;
 }) {
   const gt = useGT();
@@ -180,6 +195,9 @@ function FocusedAgentGraphView({
   const canOperateWorkflow = useAtomValue(
     orchestrationEnvironment.stopWorkflow.permissionAtom(environmentId),
   );
+  const board = useSessionBoard(rootRef);
+  const actOnBoard = useActOnBoard(rootThreadId);
+  const canActOnBoard = canOperate && board !== null;
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn);
   const stopWorkflowCommand = useAtomCommand(orchestrationEnvironment.stopWorkflow);
 
@@ -234,6 +252,20 @@ function FocusedAgentGraphView({
     resolve: m,
   });
 
+  const projections =
+    rootProjection === null
+      ? childProjections
+      : new Map(childProjections).set(rootThreadId, rootProjection);
+  const cards = shownCards(board, projections.values());
+  const marksByTarget = Map.groupBy(board?.marks ?? [], (mark) => mark.on);
+  const nodeTitles = new Map(
+    graphModel.nodes.flatMap((node) =>
+      node.threadId === null ? [] : [[node.threadId, node.title] as const],
+    ),
+  );
+  const titleOf = (threadId: ThreadId) => nodeTitles.get(threadId) ?? threadTitleOf(threadId);
+  const showTasks = board !== null && board.tasks.length > 0;
+
   const [canvasSize, setCanvasSize] = useState<{
     readonly width: number;
     readonly height: number;
@@ -245,12 +277,15 @@ function FocusedAgentGraphView({
   const [nodeOffsets, setNodeOffsets] = useState<
     ReadonlyMap<string, { readonly x: number; readonly y: number }>
   >(() => new Map());
+  const [itemHeights, setItemHeights] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const [openCardId, setOpenCardId] = useState<string | null>(null);
+  const openCard = cards.find((shown) => shown.id === openCardId);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
-  // The feed starts open only where it leaves room for the agents beside it.
+  // The messages start open only where they leave room for the agents, and cards need all of it.
   const roomForMessages = useMediaQuery("xl");
   const [messagesChoice, setMessagesChoice] = useState<boolean | null>(null);
-  const showMessages = messagesChoice ?? roomForMessages;
+  const showMessages = messagesChoice ?? (roomForMessages && cards.length === 0);
   const [stoppingNodeId, setStoppingNodeId] = useState<string | null>(null);
   const [pendingRemoteNode, setPendingRemoteNode] = useState<AgentGraphNode | null>(null);
 
@@ -265,7 +300,7 @@ function FocusedAgentGraphView({
       );
     });
 
-  // A big tree is slow to lay out, so the board skips it.
+  // A big tree is slow to lay out, so the other views skip it.
   const layout =
     view === "graph"
       ? layoutAgentGraph({
@@ -274,6 +309,13 @@ function FocusedAgentGraphView({
           orientation,
           offsets: nodeOffsets,
           viewport: canvasSize,
+          items: cardsByNode({
+            nodes: graphModel.nodes,
+            rootNodeId: graphModel.rootNodeId,
+            cards,
+            showTasks,
+            heights: itemHeights,
+          }),
         })
       : null;
 
@@ -308,14 +350,50 @@ function FocusedAgentGraphView({
     });
   };
 
-  const handleNodeDrag = (nodeId: string, deltaX: number, deltaY: number) => {
+  const handleDrag = (id: string, deltaX: number, deltaY: number) => {
     setNodeOffsets((current) => {
       const next = new Map(current);
-      const prev = next.get(nodeId) ?? { x: 0, y: 0 };
-      next.set(nodeId, { x: prev.x + deltaX, y: prev.y + deltaY });
+      const prev = next.get(id) ?? { x: 0, y: 0 };
+      next.set(id, { x: prev.x + deltaX, y: prev.y + deltaY });
       return next;
     });
   };
+
+  const handleItemHeight = (id: string, height: number) => {
+    setItemHeights((current) =>
+      current.get(id) === height ? current : new Map(current).set(id, height),
+    );
+  };
+
+  const itemContent = new Map<string, ReactNode>(
+    layout === null
+      ? []
+      : cards.map((shown) => [
+          shown.id,
+          <BoardCardView
+            key={shown.id}
+            act={actOnBoard}
+            authorTitle={titleOf(shown.author)}
+            canAct={canActOnBoard}
+            environmentId={environmentId}
+            marks={marksByTarget.get(shown.id) ?? NO_MARKS}
+            onOpen={setOpenCardId}
+            shown={shown}
+          />,
+        ]),
+  );
+  if (showTasks) {
+    itemContent.set(
+      BOARD_TASKS_ID,
+      <BoardTasks
+        act={actOnBoard}
+        canAct={canActOnBoard}
+        canAssemble
+        tasks={board.tasks}
+        titleOf={titleOf}
+      />,
+    );
+  }
 
   const clearSelection = () => {
     setSelectedNodeId(null);
@@ -600,11 +678,11 @@ function FocusedAgentGraphView({
             aria-label={gt`How to show the agents`}
             size="sm"
             value={[view]}
-            onValueChange={(next) => {
-              if (next[0] === "graph" || next[0] === "board") setView(next[0]);
+            onValueChange={([next]) => {
+              if (isAgentView(next)) setView(next);
             }}
           >
-            {(["graph", "board"] as const).map((id) => {
+            {AGENT_VIEW_IDS.map((id) => {
               const { icon: Icon, label } = AGENT_VIEWS[id];
               return (
                 <Toggle key={id} value={id} aria-label={m(label)}>
@@ -637,15 +715,21 @@ function FocusedAgentGraphView({
           ref={observeCanvasHost}
           className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", WORKSPACE_CARD_CLASS)}
         >
-          {layout === null ? (
-            <AgentBoard
+          {view === "cards" ? (
+            <BoardFeed
+              act={actOnBoard}
+              board={board}
+              canAct={canActOnBoard}
+              cards={cards}
+              environmentId={environmentId}
+              marksByTarget={marksByTarget}
+              titleOf={titleOf}
+            />
+          ) : layout === null ? (
+            <AgentStatusColumns
               environmentId={environmentId}
               nodes={graphModel.nodes}
-              projections={
-                rootProjection === null
-                  ? childProjections
-                  : new Map(childProjections).set(rootThreadId, rootProjection)
-              }
+              projections={projections}
               projectRoot={project?.workspaceRoot}
               selectedNodeId={selectedNodeId}
               stoppingNodeId={stoppingNodeId}
@@ -677,7 +761,14 @@ function FocusedAgentGraphView({
                   pan: nextPan ?? current?.pan ?? autoViewport.pan,
                 }))
               }
-              onNodeDrag={handleNodeDrag}
+              arrows={board?.arrows ?? []}
+              itemContent={itemContent}
+              marksByTarget={marksByTarget}
+              onDrag={handleDrag}
+              onItemHeight={handleItemHeight}
+              onOpenItem={(id) => {
+                if (id !== BOARD_TASKS_ID) setOpenCardId(id);
+              }}
               onOpenNodeChat={handleOpenNodeChat}
               onInspectNode={handleInspectNode}
               onSelectEdge={(edgeId) => {
@@ -689,7 +780,7 @@ function FocusedAgentGraphView({
             />
           )}
 
-          {graphModel.nodes.length <= 1 ? (
+          {graphModel.nodes.length <= 1 && cards.length === 0 && view !== "cards" ? (
             <div className="pointer-events-none absolute inset-x-0 bottom-5 flex justify-center px-4">
               <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-xl border border-border bg-card/95 px-3.5 py-2 text-xs text-muted-foreground shadow-sm">
                 <span>
@@ -720,6 +811,18 @@ function FocusedAgentGraphView({
             </div>
           ) : null}
         </div>
+
+        {openCard === undefined ? null : (
+          <BoardCardDialog
+            act={actOnBoard}
+            authorTitle={titleOf(openCard.author)}
+            canAct={canActOnBoard}
+            environmentId={environmentId}
+            marks={marksByTarget.get(openCard.id) ?? NO_MARKS}
+            onClose={() => setOpenCardId(null)}
+            shown={openCard}
+          />
+        )}
 
         {showMessages ? (
           <AgentGraphMessageFeed
@@ -753,13 +856,21 @@ export function AgentGraphOverlay({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) {
-        event.preventDefault();
-        closeAgentView();
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      // A dialog above closes itself, and a half-typed answer is not worth losing.
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest('[role="dialog"], [role="alertdialog"], input')
+      ) {
+        return;
       }
-    };
-    const unsubscribeRoute = router.subscribe("onResolved", () => {
+      event.preventDefault();
       closeAgentView();
+    };
+    const unsubscribeRoute = router.subscribe("onResolved", ({ fromLocation }) => {
+      // The first page to load can itself ask for the overlay.
+      if (fromLocation !== undefined) closeAgentView();
     });
     window.addEventListener("keydown", onKeyDown);
     return () => {
@@ -821,6 +932,12 @@ export function AgentGraphOverlay({
       key={`${effectiveRootRef.environmentId}:${effectiveRootRef.threadId}`}
       rootRef={effectiveRootRef}
       familyOptions={familyOptions}
+      threadTitleOf={(threadId) =>
+        allShells.find(
+          (shell) =>
+            shell.id === threadId && shell.environmentId === effectiveRootRef.environmentId,
+        )?.title ?? null
+      }
       onSelectRoot={(nextRef) => setFocusRef(nextRef)}
     />
   );

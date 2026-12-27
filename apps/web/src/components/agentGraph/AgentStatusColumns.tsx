@@ -27,11 +27,11 @@ import {
 } from "./AgentCard";
 import {
   AGENT_QUIET_AFTER_MS,
-  agentBoardColumns,
+  agentStatusColumns,
   currentAgentStep,
-  type AgentBoardColumn,
-  type AgentBoardColumnId,
-} from "./agentBoard.logic";
+  type AgentStatusColumn,
+  type AgentStatusColumnId,
+} from "./agentStatusColumns.logic";
 import type { AgentGraphNode } from "./agentGraph.logic";
 
 const CARDS_SHOWN_AT_FIRST = 20;
@@ -65,7 +65,7 @@ const COLUMN_COPY = {
   },
 } as const;
 
-interface AgentBoardProps extends AgentCardActionProps {
+interface AgentStatusColumnsProps extends AgentCardActionProps {
   readonly environmentId: EnvironmentId;
   readonly nodes: ReadonlyArray<AgentGraphNode>;
   /** The threads followed live. An agent without one shows what its shell knows. */
@@ -74,22 +74,22 @@ interface AgentBoardProps extends AgentCardActionProps {
   readonly onOpenNodeChat: (node: AgentGraphNode) => void;
 }
 
-export function AgentBoard({ nodes, ...props }: AgentBoardProps) {
+export function AgentStatusColumns({ nodes, ...props }: AgentStatusColumnsProps) {
   const nodeById = new Map(nodes.map((node) => [node.id, node]));
   const idsWithActiveChildren = new Set(
     nodes.flatMap((node) => (node.active && node.parentId !== null ? [node.parentId] : [])),
   );
   return (
     <ScrollArea
-      data-testid="agent-board"
+      data-testid="agent-status-columns"
       className="flex-1"
       focusRing={false}
       scrollFade="horizontal"
     >
       {/* Columns come and go, and the scroll area only measures again for its own Content. */}
       <ScrollAreaPrimitive.Content className="grid h-full auto-cols-[minmax(15rem,26rem)] grid-flow-col gap-3 p-3">
-        {agentBoardColumns(nodes).map((column) => (
-          <AgentBoardColumnView
+        {agentStatusColumns(nodes).map((column) => (
+          <AgentStatusColumnView
             key={column.id}
             {...props}
             column={column}
@@ -102,15 +102,15 @@ export function AgentBoard({ nodes, ...props }: AgentBoardProps) {
   );
 }
 
-interface AgentBoardColumnProps extends Omit<AgentBoardProps, "nodes"> {
+interface AgentStatusColumnProps extends Omit<AgentStatusColumnsProps, "nodes"> {
   readonly nodeById: ReadonlyMap<string, AgentGraphNode>;
   readonly idsWithActiveChildren: ReadonlySet<string>;
 }
 
-function AgentBoardColumnView({
+function AgentStatusColumnView({
   column,
   ...props
-}: AgentBoardColumnProps & { readonly column: AgentBoardColumn }) {
+}: AgentStatusColumnProps & { readonly column: AgentStatusColumn }) {
   const gt = useGT();
   const m = useMessages();
   const headingId = useId();
@@ -120,7 +120,7 @@ function AgentBoardColumnView({
   return (
     <section
       aria-labelledby={headingId}
-      data-agent-board-column={column.id}
+      data-agent-status-column={column.id}
       className="flex min-h-0 min-w-0 flex-col gap-2"
     >
       <h2 id={headingId} className="flex items-center gap-1.5 px-1 text-xs font-medium">
@@ -136,7 +136,7 @@ function AgentBoardColumnView({
         <ScrollArea className="flex-1" focusRing={false} observeContent radius="none">
           <ul className="flex flex-col gap-2 pb-1">
             {column.nodes.slice(0, limit).map((node) => (
-              <AgentBoardCard key={node.id} {...props} columnId={column.id} node={node} />
+              <AgentStatusCard key={node.id} {...props} columnId={column.id} node={node} />
             ))}
           </ul>
           {hiddenCount > 0 ? (
@@ -155,7 +155,7 @@ function AgentBoardColumnView({
   );
 }
 
-function AgentBoardCard({
+function AgentStatusCard({
   columnId,
   environmentId,
   node,
@@ -165,8 +165,8 @@ function AgentBoardCard({
   projectRoot,
   onOpenNodeChat,
   ...actions
-}: AgentBoardColumnProps & {
-  readonly columnId: AgentBoardColumnId;
+}: AgentStatusColumnProps & {
+  readonly columnId: AgentStatusColumnId;
   readonly node: AgentGraphNode;
 }) {
   const gt = useGT();
@@ -177,7 +177,7 @@ function AgentBoardCard({
     columnId === "done" || columnId === "stopped" ? (node.completedAt ?? node.updatedAt) : null;
   return (
     <li
-      data-agent-board-card={node.id}
+      data-agent-status-card={node.id}
       className={cn(
         "relative flex flex-col gap-2 rounded-xl border bg-card p-2.5 shadow-xs/5 transition-colors",
         actions.selectedNodeId === node.id

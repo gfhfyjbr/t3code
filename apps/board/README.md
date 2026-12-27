@@ -1,7 +1,8 @@
 # Board service
 
-A small service on the Mac beside the installed T3 Code. It serves this checkout's web client, so the
-phone shows the same client as the desktop app, while T3 Code itself stays the official build.
+A small service on the Mac beside the installed T3 Code, which stays the official build. It keeps the
+boards that agents put cards on, and it serves this checkout's web client, so the phone shows the same
+client as the desktop app.
 
 - It listens on `127.0.0.1:4199` only. The iPhone app reaches it through T3 Code's own tunnel when a
   `http://localhost:4199` link in a chat is tapped, also over T3 Connect.
@@ -25,3 +26,31 @@ that keeps it running. Run it again to update the service. The web client is ser
 
 The desktop app shows the same client once you pick `apps/web/dist` in **View → Use Custom
 Frontend…**.
+
+## Boards
+
+Every session, a main thread with its subagents, has one board. This checkout's client shows it around
+the agent graph and as a list of cards. T3 Code decides who may use it: looking takes the
+`orchestration:read` scope, changing it `orchestration:operate`.
+
+Agents reach it through the `board_*` tools of `board.mjs mcp`. After `install`, add that once under
+**Settings → Tools → MCP servers**:
+
+| Field     | Value                                            |
+| --------- | ------------------------------------------------ |
+| Name      | `board`                                          |
+| Command   | `node`                                           |
+| Arguments | `/Users/<you>/.t3-board/app/board.mjs` and `mcp` |
+
+It has to be a command and not a URL: only a server that T3 Code starts itself is told which thread it
+works for, and that is how a card knows its author. A thread that was already open gets the tools after
+**Restart agent session** in the command palette. Muse Code and Pi take no servers from T3 Code, so
+their agents have no board.
+
+Pages from agents run in a sandbox without the client's sign-in, storage or files.
+
+### Automations
+
+No automation uses a board until its prompt says so. The thread an automation starts is a session of its
+own, with a board of its own. To show something in a session that is already running, name one of its
+thread ids in the prompt, and the agent passes it to the tools as `session`.

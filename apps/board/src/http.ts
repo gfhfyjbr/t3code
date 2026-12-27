@@ -36,13 +36,16 @@ const t3NotRunning = () =>
     refresh: "3",
   });
 
-const sameText = (left: string, right: string) => {
+export const sameText = (left: string, right: string) => {
   const encoder = new TextEncoder();
   return Mac.timingSafeEqual(encoder.encode(left), encoder.encode(right));
 };
 
+/** The desktop app's page. It asks this service for boards only, and T3 Code for the rest. */
+export const DESKTOP_PAGE_ORIGINS = ["t3code://app", "t3code-dev://app"];
+
 /**
- * Only pages this service serves may call it. Checking Host as well stops a site that points its own
+ * Only our own pages may call this service. Checking Host as well stops a site that points its own
  * domain at 127.0.0.1. The iPhone app's tunnel already turns its stand-in host into `localhost`.
  */
 export const layerOwnPagesOnly = Layer.unwrap(
@@ -53,7 +56,12 @@ export const layerOwnPagesOnly = Layer.unwrap(
       (httpEffect) =>
         Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
           const { host = "", origin } = request.headers;
-          const allowed = hosts.has(host) && (origin === undefined || origin === `http://${host}`);
+          const { pathname } = new URL(request.url, "http://localhost");
+          const allowed =
+            hosts.has(host) &&
+            (origin === undefined ||
+              origin === `http://${host}` ||
+              (DESKTOP_PAGE_ORIGINS.includes(origin) && pathname.startsWith("/board/")));
           return allowed
             ? httpEffect
             : Effect.succeed(HttpServerResponse.text("Forbidden", { status: 403 }));
@@ -63,20 +71,25 @@ export const layerOwnPagesOnly = Layer.unwrap(
   }),
 );
 
-/** `/open?k=<key>` signs a phone in and shows the app. */
+/** `/open?k=<key>` signs a phone in and shows the app; `t=<thread>` opens that thread's board. */
 export const layerOpen = HttpRouter.add(
   "GET",
   "/open",
   Effect.gen(function* () {
     const signIn = yield* PhoneSignIn.PhoneSignIn;
+    const t3 = yield* T3.T3;
     const request = yield* HttpServerRequest.HttpServerRequest;
     const query = new URL(request.url, "http://localhost").searchParams;
     if (!sameText(query.get("k") ?? "", signIn.key)) {
       return plainPage(403, "This link is out of date. Ask for a new one.");
     }
     const session = yield* signIn.session;
-    const to = query.get("to") ?? "/";
-    return yield* HttpServerResponse.redirect(/^\/(?![/\\])/.test(to) ? to : "/").pipe(
+    const thread = query.get("t");
+    const page =
+      thread === null
+        ? "/"
+        : `/${encodeURIComponent(yield* t3.environmentId)}/${encodeURIComponent(thread)}#board`;
+    return yield* HttpServerResponse.redirect(page).pipe(
       HttpServerResponse.setCookie(session.cookieName, session.token, {
         path: "/",
         httpOnly: true,

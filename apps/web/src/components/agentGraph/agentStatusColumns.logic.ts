@@ -11,22 +11,22 @@ import { deriveTimelineEntriesFromVisibleTurnItems } from "../../session-logic";
 import { liveWorkEntryLabel } from "../chat/MessagesTimeline.logic";
 import type { AgentGraphNode } from "./agentGraph.logic";
 
-export type AgentBoardColumnId = "needs_you" | "working" | "waiting" | "stopped" | "done";
+export type AgentStatusColumnId = "needs_you" | "working" | "waiting" | "stopped" | "done";
 
-export interface AgentBoardColumn {
-  readonly id: AgentBoardColumnId;
+export interface AgentStatusColumn {
+  readonly id: AgentStatusColumnId;
   readonly nodes: ReadonlyArray<AgentGraphNode>;
 }
 
 /** Finished work: one long thread collects hundreds of these. */
-const FINISHED_COLUMNS: ReadonlySet<AgentBoardColumnId> = new Set(["done", "stopped"]);
-/** The board fits about three columns, so the rest take room only while they hold a card. */
-const COLUMNS_SHOWN_EMPTY: ReadonlySet<AgentBoardColumnId> = new Set(["working", "done"]);
+const FINISHED_COLUMNS: ReadonlySet<AgentStatusColumnId> = new Set(["done", "stopped"]);
+/** The view fits about three columns, so the rest take room only while they hold a card. */
+const COLUMNS_SHOWN_EMPTY: ReadonlySet<AgentStatusColumnId> = new Set(["working", "done"]);
 
 /** A working agent this long without an event says so. A hung agent looks busy otherwise. */
 export const AGENT_QUIET_AFTER_MS = 5 * 60_000;
 
-function agentBoardColumnOf(node: AgentGraphNode): AgentBoardColumnId {
+function agentStatusColumnOf(node: AgentGraphNode): AgentStatusColumnId {
   if (node.attention !== null) return "needs_you";
   switch (node.shownStatus) {
     case "running":
@@ -57,17 +57,17 @@ function compareTimes(left: string | null, right: string | null): number {
  * Open work keeps the order it started in, so a card stays put while its agent streams.
  * Finished work puts the newest first.
  */
-export function agentBoardColumns(
+export function agentStatusColumns(
   nodes: ReadonlyArray<AgentGraphNode>,
-): ReadonlyArray<AgentBoardColumn> {
-  const byColumn: Record<AgentBoardColumnId, AgentGraphNode[]> = {
+): ReadonlyArray<AgentStatusColumn> {
+  const byColumn: Record<AgentStatusColumnId, AgentGraphNode[]> = {
     needs_you: [],
     working: [],
     waiting: [],
     stopped: [],
     done: [],
   };
-  for (const node of nodes) byColumn[agentBoardColumnOf(node)].push(node);
+  for (const node of nodes) byColumn[agentStatusColumnOf(node)].push(node);
   return (["needs_you", "working", "waiting", "stopped", "done"] as const).flatMap((id) => {
     const cards = byColumn[id];
     if (cards.length === 0 && !COLUMNS_SHOWN_EMPTY.has(id)) return [];

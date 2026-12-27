@@ -1,4 +1,6 @@
 import { AuthSessionState } from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -25,11 +27,12 @@ export class T3NotRunningError extends Schema.TaggedError<T3NotRunningError>()(
 
 export class T3CommandError extends Schema.TaggedError<T3CommandError>()("T3CommandError", {
   command: Schema.String,
-  exitCode: Schema.NullOr(Schema.Int),
-  cause: Schema.Defect(),
+  /** What the command printed about the failure, or nothing when it did not get that far. */
+  output: Schema.String,
+  cause: Schema.optionalKey(Schema.Defect()),
 }) {
   override get message(): string {
-    return `The command "t3 ${this.command}" failed${this.exitCode === null ? "" : ` with code ${this.exitCode}`}.`;
+    return this.output === "" ? `The command "t3 ${this.command}" failed.` : this.output;
   }
 }
 
@@ -45,6 +48,14 @@ const IssuedSession = Schema.Struct({
   sessionId: Schema.String,
   token: Schema.String,
   expiresAt: Schema.DateTimeUtcFromString,
+});
+
+const Thread = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+  parentThreadId: Schema.NullOr(ThreadId),
+  /** `subagent` belongs to its parent's session; a fork starts a session of its own. */
+  relationshipToParent: Schema.NullOr(Schema.String),
 });
 
 /** What a browser or the desktop app sends to prove who it is. */
@@ -66,6 +77,13 @@ export class T3 extends Context.Service<
       label: string,
     ) => Effect.Effect<typeof IssuedSession.Type, T3CommandError>;
     readonly revokeSession: (sessionId: string) => Effect.Effect<void, T3CommandError>;
+    readonly environmentId: Effect.Effect<EnvironmentId, T3NotRunningError | T3RequestError>;
+    /** A thread's title may lag behind by a minute. */
+    readonly thread: (threadId: ThreadId) => Effect.Effect<typeof Thread.Type, T3CommandError>;
+    /** The main thread of the session a thread works in. */
+    readonly sessionOf: (threadId: ThreadId) => Effect.Effect<ThreadId, T3CommandError>;
+    /** A busy thread gets the message as its next turn, so this never interrupts an agent. */
+    readonly send: (threadId: ThreadId, text: string) => Effect.Effect<void, T3CommandError>;
   }
 >()("@t3tools/board/T3") {}
 
@@ -73,6 +91,10 @@ const decodeRuntimeState = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ origin: Schema.URLFromString })),
 );
 const decodeIssuedSession = Schema.decodeUnknownEffect(Schema.fromJsonString(IssuedSession));
+const decodeThread = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ thread: Thread })),
+);
+const Environment = Schema.Struct({ environmentId: EnvironmentId });
 
 const make = Effect.gen(function* () {
   const config = yield* BoardConfig.BoardConfig;
@@ -82,20 +104,19 @@ const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const runtimeStatePath = path.join(config.t3Home, "userdata", "server-runtime.json");
 
-  const run = Effect.fn("T3.run")(function* (args: ReadonlyArray<string>) {
+  const run = Effect.fn("T3.run")(function* (args: ReadonlyArray<string>, input = "") {
     // Arguments can hold message text, so errors name the subcommand only.
     const command = args.slice(0, 2).join(" ");
-    const failed = (exitCode: number | null) => (cause: unknown) =>
-      new T3CommandError({ command, exitCode, cause });
+    const failed = (cause: unknown) => new T3CommandError({ command, output: "", cause });
     const child = yield* spawner
       .spawn(
         ChildProcess.make(config.t3Cli, args, {
           env: { T3CODE_HOME: config.t3Home },
           extendEnv: true,
-          stdin: "ignore",
+          stdin: input === "" ? "ignore" : Stream.make(input).pipe(Stream.encodeText),
         }),
       )
-      .pipe(Effect.mapError(failed(null)));
+      .pipe(Effect.mapError(failed));
     const [stdout, stderr, exitCode] = yield* Effect.all(
       [
         child.stdout.pipe(Stream.decodeText(), Stream.mkString),
@@ -103,8 +124,10 @@ const make = Effect.gen(function* () {
         child.exitCode,
       ],
       { concurrency: "unbounded" },
-    ).pipe(Effect.mapError(failed(null)));
-    if (exitCode !== 0) return yield* failed(exitCode)(new Error(stderr.trim()));
+    ).pipe(Effect.mapError(failed));
+    if (exitCode !== 0) {
+      return yield* new T3CommandError({ command, output: stderr.trim().slice(0, 1_000) });
+    }
     return stdout;
   }, Effect.scoped);
 
@@ -114,27 +137,41 @@ const make = Effect.gen(function* () {
     Effect.mapError((cause) => new T3NotRunningError({ cause })),
   );
 
-  const identify = Effect.fn("T3.identify")(function* (credentials: Credentials) {
-    const headers = Object.fromEntries(
-      Object.entries(credentials).filter(
-        (entry): entry is [string, string] => entry[1] !== undefined,
-      ),
-    );
-    const request = HttpClientRequest.get(new URL("/api/auth/session", yield* origin)).pipe(
+  const ask = Effect.fn("T3.ask")(function* <A, I, RD>(
+    pathname: string,
+    schema: Schema.Codec<A, I, RD>,
+    headers: Record<string, string> = {},
+  ) {
+    const request = HttpClientRequest.get(new URL(pathname, yield* origin)).pipe(
       HttpClientRequest.setHeaders(headers),
     );
     return yield* httpClient.execute(request).pipe(
-      Effect.flatMap(HttpClientResponse.schemaBodyJson(AuthSessionState)),
+      Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
       Effect.timeout("10 seconds"),
       Effect.mapError((cause) => new T3RequestError({ cause })),
     );
   });
 
+  const identify = (credentials: Credentials) =>
+    ask(
+      "/api/auth/session",
+      AuthSessionState,
+      Object.fromEntries(
+        Object.entries(credentials).filter(
+          (entry): entry is [string, string] => entry[1] !== undefined,
+        ),
+      ),
+    );
+
+  const environmentId = ask("/.well-known/t3/environment", Environment).pipe(
+    Effect.map((environment) => environment.environmentId),
+  );
+
   const issueSession = Effect.fn("T3.issueSession")(function* (label: string) {
     const args = ["auth", "session", "issue", "--json", "--label", label];
     return yield* decodeIssuedSession(yield* run(args)).pipe(
       Effect.mapError(
-        (cause) => new T3CommandError({ command: "auth session", exitCode: 0, cause }),
+        (cause) => new T3CommandError({ command: "auth session", output: "", cause }),
       ),
     );
   });
@@ -143,7 +180,44 @@ const make = Effect.gen(function* () {
     yield* run(["auth", "session", "revoke", sessionId]);
   });
 
-  return T3.of({ origin, identify, issueSession, revokeSession });
+  // Every tool call asks for a few threads, and the command takes a third of a second to answer.
+  const threads = yield* Cache.make({
+    capacity: 500,
+    timeToLive: "1 minute",
+    lookup: Effect.fn("T3.thread")(function* (threadId: ThreadId) {
+      const shown = yield* run(["thread", "show", threadId, "--json", "--messages", "0"]);
+      return yield* decodeThread(shown).pipe(
+        Effect.map(({ thread }) => thread),
+        Effect.mapError(
+          (cause) => new T3CommandError({ command: "thread show", output: "", cause }),
+        ),
+      );
+    }),
+  });
+  const thread = (threadId: ThreadId) => Cache.get(threads, threadId);
+
+  const sessionOf = Effect.fn("T3.sessionOf")(function* (threadId: ThreadId) {
+    let current = yield* thread(threadId);
+    while (current.relationshipToParent === "subagent" && current.parentThreadId !== null) {
+      current = yield* thread(current.parentThreadId);
+    }
+    return current.threadId;
+  });
+
+  const send = Effect.fn("T3.send")(function* (threadId: ThreadId, text: string) {
+    yield* run(["thread", "send", threadId, "-"], text);
+  });
+
+  return T3.of({
+    origin,
+    identify,
+    issueSession,
+    revokeSession,
+    environmentId,
+    thread,
+    sessionOf,
+    send,
+  });
 });
 
 export const layer = Layer.effect(T3, make);

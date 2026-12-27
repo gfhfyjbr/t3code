@@ -1,4 +1,3 @@
-import { openAgentView } from "../agentGraphStore";
 import {
   composerRequiresModifier,
   composerShortcutEmpty,
@@ -3381,9 +3380,6 @@ export default function ChatView(props: ChatViewProps) {
       openThreadFind(activeThreadKey);
     }
   });
-  const openAgentViewStable = useStableCallback(() => {
-    openAgentView(activeThreadRef);
-  });
 
   const rightPanelTabsRef = useRef<RightPanelTabsHandle>(null);
   const turnNavigationRef = useRef<TimelineTurnNavigation>(null);
@@ -4267,14 +4263,14 @@ export default function ChatView(props: ChatViewProps) {
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
-              {...(isServerThread &&
-              !embedded &&
-              !poppedOut &&
-              (subagentsSurfaceAvailable ||
-                (origin?.kind === "subagent" && originEnvironmentId === null))
+              {...(isServerThread && !embedded && !poppedOut
                 ? {
-                    onOpenAgentView: openAgentViewStable,
-                    hasActiveSubagents,
+                    agents: {
+                      exist:
+                        subagentsSurfaceAvailable ||
+                        (origin?.kind === "subagent" && originEnvironmentId === null),
+                      active: hasActiveSubagents,
+                    },
                   }
                 : {})}
             />
