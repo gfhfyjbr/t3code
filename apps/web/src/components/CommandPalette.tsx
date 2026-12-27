@@ -610,7 +610,7 @@ function OpenCommandPaletteDialog(props: {
     sidebarBackdropItem,
     sidebarLayoutStyleItem,
     resetSidebarCardSizesItem,
-    agentGraphItem,
+    agentViewItems,
   } = useCommandPaletteThemeItems();
   const portForwardItem = useCommandPalettePortForwardItem({
     activeThread: activeThread ?? null,
@@ -1963,7 +1963,7 @@ function OpenCommandPaletteDialog(props: {
   if (resetSidebarCardSizesItem) {
     actionItems.push(resetSidebarCardSizesItem);
   }
-  actionItems.push(agentGraphItem);
+  actionItems.push(...agentViewItems);
 
   actionItems.push({
     kind: "action",

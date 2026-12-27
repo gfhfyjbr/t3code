@@ -1,4 +1,4 @@
-import { openAgentGraph } from "../agentGraphStore";
+import { openAgentView } from "../agentGraphStore";
 import {
   composerRequiresModifier,
   composerShortcutEmpty,
@@ -3381,8 +3381,8 @@ export default function ChatView(props: ChatViewProps) {
       openThreadFind(activeThreadKey);
     }
   });
-  const openAgentGraphStable = useStableCallback(() => {
-    openAgentGraph(activeThreadRef);
+  const openAgentViewStable = useStableCallback(() => {
+    openAgentView(activeThreadRef);
   });
 
   const rightPanelTabsRef = useRef<RightPanelTabsHandle>(null);
@@ -4273,7 +4273,7 @@ export default function ChatView(props: ChatViewProps) {
               (subagentsSurfaceAvailable ||
                 (origin?.kind === "subagent" && originEnvironmentId === null))
                 ? {
-                    onOpenAgentGraph: openAgentGraphStable,
+                    onOpenAgentView: openAgentViewStable,
                     hasActiveSubagents,
                   }
                 : {})}

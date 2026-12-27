@@ -1,9 +1,11 @@
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { ArrowRightIcon, ArrowUpRightIcon, MessageSquareIcon, XIcon } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { cn } from "../../lib/utils";
 import { WORKSPACE_CARD_CLASS } from "../../workspaceCard";
+import { threadRelationshipStatusLabel } from "../chat/ThreadRelationshipIcon";
 import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
@@ -18,6 +20,9 @@ import type {
 type MessageCategoryFilter = "all" | "tasks" | "replies" | "live";
 
 const MESSAGE_PREVIEW_CHAR_LIMIT = 240;
+const NEWEST_EDGE_PX = 8;
+/** One long thread collects hundreds, and each streamed update draws all that are shown. */
+const MESSAGES_SHOWN_PER_STEP = 100;
 
 function matchesCategory(message: AgentGraphMessage, filter: MessageCategoryFilter): boolean {
   if (filter === "all") return true;
@@ -28,6 +33,7 @@ function matchesCategory(message: AgentGraphMessage, filter: MessageCategoryFilt
     return (
       message.kind === "result" ||
       message.kind === "error" ||
+      message.kind === "stopped" ||
       message.kind === "notification" ||
       message.kind === "progress"
     );
@@ -49,6 +55,8 @@ function messageKindBadgeClass(kind: AgentGraphMessageKind): string {
       return "bg-success/14 text-success-foreground";
     case "error":
       return "bg-destructive/14 text-destructive";
+    case "stopped":
+      return "bg-muted text-muted-foreground";
   }
 }
 
@@ -62,8 +70,17 @@ export function AgentGraphMessageFeed(props: {
   readonly onOpenNodeById: (nodeId: string) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const [category, setCategory] = useState<MessageCategoryFilter>("all");
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [limit, setLimit] = useState(MESSAGES_SHOWN_PER_STEP);
+  const listRef = useRef<HTMLOListElement>(null);
+  const followsNewestRef = useRef(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pins the list's scrollTop to its newest message after each commit until the user scrolls up
+  useLayoutEffect(() => {
+    const viewport = listRef.current?.parentElement;
+    if (viewport && followsNewestRef.current) viewport.scrollTop = viewport.scrollHeight;
+  });
 
   const nodeById = new Map(props.nodes.map((node) => [node.id, node]));
   const selectedNode = props.selectedNodeId ? (nodeById.get(props.selectedNodeId) ?? null) : null;
@@ -89,6 +106,15 @@ export function AgentGraphMessageFeed(props: {
     return true;
   });
 
+  const hiddenCount = Math.max(0, filteredMessages.length - limit);
+
+  const showEarlier = () => {
+    const viewport = listRef.current?.parentElement;
+    const distanceFromEnd = viewport ? viewport.scrollHeight - viewport.scrollTop : 0;
+    flushSync(() => setLimit(limit + MESSAGES_SHOWN_PER_STEP));
+    viewport?.scrollTo({ top: viewport.scrollHeight - distanceFromEnd });
+  };
+
   const messageKindLabel = (kind: AgentGraphMessageKind): string => {
     switch (kind) {
       case "delegation":
@@ -99,6 +125,8 @@ export function AgentGraphMessageFeed(props: {
         return gt({ context: "agent graph message kind" })`Result`;
       case "error":
         return gt({ context: "agent graph message kind" })`Error`;
+      case "stopped":
+        return threadRelationshipStatusLabel("interrupted", m);
       case "direct_message":
         return gt({ context: "agent graph message kind" })`Message`;
       case "notification":
@@ -109,6 +137,8 @@ export function AgentGraphMessageFeed(props: {
   };
 
   const toggleExpanded = (id: string) => {
+    // The message grows in place, so its first lines stay under the pointer.
+    followsNewestRef.current = false;
     setExpandedIds((current) => {
       const next = new Set(current);
       if (next.has(id)) next.delete(id);
@@ -188,7 +218,14 @@ export function AgentGraphMessageFeed(props: {
         </div>
       </div>
 
-      <ScrollArea scrollFade className="min-h-0 flex-1">
+      <ScrollArea
+        scrollFade
+        className="min-h-0 flex-1"
+        onScrollCapture={(event) => {
+          const { scrollHeight, scrollTop, clientHeight } = event.target as HTMLElement;
+          followsNewestRef.current = scrollHeight - scrollTop - clientHeight <= NEWEST_EDGE_PX;
+        }}
+      >
         {filteredMessages.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-1.5 px-4 py-10 text-center text-xs text-muted-foreground">
             <MessageSquareIcon aria-hidden className="size-5 opacity-50" />
@@ -203,8 +240,15 @@ export function AgentGraphMessageFeed(props: {
             </p>
           </div>
         ) : (
-          <ol className="flex flex-col gap-2 p-2.5">
-            {filteredMessages.map((message) => {
+          <ol ref={listRef} className="flex flex-col gap-2 p-2.5">
+            {hiddenCount > 0 ? (
+              <li>
+                <Button className="w-full" size="xs" variant="ghost" onClick={showEarlier}>
+                  {gt`Show ${{ count: Math.min(hiddenCount, MESSAGES_SHOWN_PER_STEP) }} more`}
+                </Button>
+              </li>
+            ) : null}
+            {filteredMessages.slice(-limit).map((message) => {
               const isLong = message.text.length > MESSAGE_PREVIEW_CHAR_LIMIT;
               const expanded = expandedIds.has(message.id);
               const displayedText =
@@ -230,12 +274,12 @@ export function AgentGraphMessageFeed(props: {
                         <button
                           type="button"
                           onClick={() => props.onOpenNodeById(message.fromNodeId)}
-                          className="min-w-0 max-w-28 cursor-pointer truncate rounded px-1 py-0.5 text-foreground transition-colors hover:bg-accent"
+                          className="min-w-0 cursor-pointer truncate rounded px-1 py-0.5 text-foreground transition-colors hover:bg-accent"
                         >
                           {message.fromTitle}
                         </button>
                       ) : (
-                        <span className="min-w-0 max-w-28 truncate text-foreground">
+                        <span className="min-w-0 truncate text-foreground">
                           {message.fromTitle}
                         </span>
                       )}
@@ -249,12 +293,12 @@ export function AgentGraphMessageFeed(props: {
                             <button
                               type="button"
                               onClick={() => props.onOpenNodeById(message.toNodeId)}
-                              className="min-w-0 max-w-28 cursor-pointer truncate rounded px-1 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                              className="min-w-0 cursor-pointer truncate rounded px-1 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                             >
                               {message.toTitle}
                             </button>
                           ) : (
-                            <span className="min-w-0 max-w-28 truncate text-muted-foreground">
+                            <span className="min-w-0 truncate text-muted-foreground">
                               {message.toTitle}
                             </span>
                           )}
@@ -274,9 +318,11 @@ export function AgentGraphMessageFeed(props: {
                     </div>
                   </div>
 
-                  <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground/90">
-                    {displayedText}
-                  </p>
+                  {displayedText === "" ? null : (
+                    <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground/90">
+                      {displayedText}
+                    </p>
+                  )}
 
                   <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
                     <span>

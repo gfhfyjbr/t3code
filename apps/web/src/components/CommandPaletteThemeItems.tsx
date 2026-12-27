@@ -5,7 +5,6 @@ import {
   LayoutPanelTopIcon,
   MonitorIcon,
   MoonIcon,
-  NetworkIcon,
   PaletteIcon,
   RotateCcwIcon,
   SunIcon,
@@ -22,7 +21,7 @@ import {
   type CommandPaletteActionItem,
   type CommandPaletteSubmenuItem,
 } from "./CommandPalette.logic";
-import { openAgentGraph } from "../agentGraphStore";
+import { openAgentView } from "../agentGraphStore";
 import { openSidebarBackdropDialog } from "../sidebarBackdropStore";
 import {
   hasCustomSidebarCardSizes,
@@ -36,7 +35,13 @@ import {
   getThemeCardDefinition,
   ThemePreviewCircle,
 } from "./settings/ThemePreviewCircles";
+import { AGENT_VIEWS } from "./agentGraph/agentViews";
 import { stackedThreadToast, toastManager } from "./ui/toast";
+
+const AGENT_VIEW_SEARCH_TERMS = {
+  graph: ["graph", "nodes", "tree", "parent", "visualize"],
+  board: ["board", "kanban", "swarm", "status", "cards", "columns"],
+} as const;
 
 export const APPEARANCE_OPTIONS = [
   { mode: "system", label: msg("System"), icon: MonitorIcon },
@@ -250,26 +255,25 @@ export function useCommandPaletteThemeItems() {
       }
     : null;
 
-  const agentGraphItem: CommandPaletteActionItem = {
-    kind: "action",
-    value: "action:agent-graph",
-    searchTerms: [
-      "agent",
-      "graph",
-      "subagent",
-      "nodes",
-      "tree",
-      "messages",
-      "parent",
-      "workflow",
-      "visualize",
-    ],
-    title: gt`Open agent graph`,
-    icon: <NetworkIcon className={ITEM_ICON_CLASS} />,
-    run: async () => {
-      openAgentGraph(null);
-    },
-  };
+  const agentViewItems = (["graph", "board"] as const).map((view): CommandPaletteActionItem => {
+    const { icon: Icon, openLabel } = AGENT_VIEWS[view];
+    return {
+      kind: "action",
+      value: `action:agent-${view}`,
+      searchTerms: [
+        "agents",
+        "subagents",
+        "messages",
+        "workflow",
+        ...AGENT_VIEW_SEARCH_TERMS[view],
+      ],
+      title: messages(openLabel),
+      icon: <Icon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        openAgentView(null, view);
+      },
+    };
+  });
 
   return {
     changeThemeItem,
@@ -278,6 +282,6 @@ export function useCommandPaletteThemeItems() {
     sidebarBackdropItem,
     sidebarLayoutStyleItem,
     resetSidebarCardSizesItem,
-    agentGraphItem,
+    agentViewItems,
   };
 }

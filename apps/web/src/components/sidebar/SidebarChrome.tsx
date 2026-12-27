@@ -4,11 +4,10 @@ import {
   ChartNoAxesColumnIcon,
   GiftIcon,
   ImageIcon,
-  NetworkIcon,
   SettingsIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { memo } from "react";
 import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 
@@ -34,8 +33,9 @@ import {
   SidebarStageBackdrop,
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
-import { openAgentGraph } from "../../agentGraphStore";
+import { openAgentView } from "../../agentGraphStore";
 import { openSidebarBackdropDialog, useCustomSidebarBackdrop } from "../../sidebarBackdropStore";
+import { useAgentViewEntry } from "../agentGraph/agentViews";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -314,6 +314,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
+  const m = useMessages();
+  const agentView = useAgentViewEntry();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const isOnUtilityPage = useLocation({
     select: (location) => isSidebarUtilityPage(location.pathname),
@@ -351,9 +353,9 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     void navigate({ to: "/usage" });
   };
 
-  const handleAgentGraphClick = () => {
+  const handleAgentViewClick = () => {
     closeMobileSidebar();
-    openAgentGraph(null);
+    openAgentView(null);
   };
 
   const handleWrappedClick = () => {
@@ -417,9 +419,9 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             />
           ) : null}
           <SidebarUtilityItem
-            icon={<NetworkIcon />}
-            label={gt`Agent graph`}
-            onClick={handleAgentGraphClick}
+            icon={<agentView.icon />}
+            label={m(agentView.title)}
+            onClick={handleAgentViewClick}
           />
           <SidebarUtilityItem
             icon={

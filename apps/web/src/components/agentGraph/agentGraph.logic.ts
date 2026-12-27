@@ -1,4 +1,4 @@
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { shellRuntime, type EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   formatSubagentDisplayTitle,
   resolveSubagentMetadata,
@@ -10,16 +10,21 @@ import {
   promptTitle,
   type RuntimeSubagent,
 } from "@t3tools/client-runtime/state/subagentRuntime";
+import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import {
   isSubagentShellActive,
   normalizeSubagentStatus,
   type ThreadSubagentsOverview,
   type ThreadSubagentOverviewRow,
 } from "@t3tools/client-runtime/state/thread-subagents";
-import { subagentRequest } from "@t3tools/client-runtime/state/threads";
+import {
+  pendingSubagentRequestsByThread,
+  subagentRequest,
+} from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isOrchestrationV2WorkActive,
+  orchestrationV2SubagentDisplayStatus,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2Subagent,
@@ -29,6 +34,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, type M } from "gt-react";
 
@@ -62,8 +68,13 @@ export interface AgentGraphNode {
   readonly providerInstanceId: ProviderInstanceId | null;
   readonly driver: ProviderDriverKind | undefined;
   readonly status: OrchestrationV2TurnItemStatus;
+  /** The status to name: an agent that is held up by other work waits. */
+  readonly shownStatus: OrchestrationV2TurnItemStatus;
   readonly active: boolean;
+  /** What the agent needs from you. */
   readonly attention: "approval" | "user_input" | null;
+  /** The approval or question it is held up by, once the thread itself has loaded. */
+  readonly request: string | null;
   readonly latestPreview: string | null;
   readonly promptPreview: string | null;
   readonly startedAt: string | null;
@@ -89,6 +100,7 @@ export type AgentGraphMessageKind =
   | "progress"
   | "result"
   | "error"
+  | "stopped"
   | "direct_message"
   | "notification"
   | "live_output";
@@ -174,6 +186,80 @@ function cleanPreview(raw: string | null | undefined): string | null {
     .replace(/[*`#]+/g, "")
     .trim();
   return subagentCardDetail(cleaned.length > 0 ? cleaned : raw);
+}
+
+/** The server gives an unfinished task a result that starts by naming its status. */
+function withoutStatusLine(result: string): string {
+  return result.replace(/^\s*Child task ended with status \w+\.\s*/i, "").trim();
+}
+
+/** What an agent that did not finish left as its reason. */
+function endReasonPreview(
+  status: OrchestrationV2TurnItemStatus,
+  result: string | null | undefined,
+): string | null {
+  if (status !== "failed" && status !== "cancelled" && status !== "interrupted") return null;
+  return cleanPreview(result && withoutStatusLine(result));
+}
+
+function answerKind(status: OrchestrationV2TurnItemStatus): "result" | "error" | "stopped" {
+  if (status === "failed") return "error";
+  return status === "cancelled" || status === "interrupted" ? "stopped" : "result";
+}
+
+function shownAgentStatus(
+  status: OrchestrationV2TurnItemStatus,
+  shell: OrchestrationV2ThreadShell | null,
+  subagent?: OrchestrationV2Subagent | null,
+): OrchestrationV2TurnItemStatus {
+  if (shell !== null) {
+    if (status === "running" && shell.blockedOnThreadWait === true) return "waiting";
+    // The turn is over, but the work it left running wakes the agent again.
+    if (status === "completed" && shellRuntime(shell)?.status === "idle") return "waiting";
+  }
+  return orchestrationV2SubagentDisplayStatus({ status, parked: subagent?.parked });
+}
+
+/** What a main thread asks of you itself. `subagentRequest` answers for child threads only. */
+function ownRequest(shell: OrchestrationV2ThreadShell): AgentGraphNode["attention"] {
+  const kind = shell.pendingRuntimeRequest?.kind;
+  if (kind !== undefined && kind !== "auth_refresh") {
+    return kind === "user_input" ? "user_input" : "approval";
+  }
+  return backgroundWorkNeedsUserAction(shell.pendingBackgroundTasks ?? []) ? "user_input" : null;
+}
+
+/** A question goes to the parent agent first, and to you once that one is done, as in the sidebar. */
+function parentAnswers(
+  child: OrchestrationV2ThreadShell,
+  parent: OrchestrationV2ThreadShell | null | undefined,
+): boolean {
+  return parent != null && !pendingSubagentRequestsByThread([parent, child]).has(parent.id);
+}
+
+function requestText(
+  request: AgentGraphNode["attention"],
+  projection: OrchestrationV2ThreadProjection | null | undefined,
+): string | null {
+  if (request === null || !projection) return null;
+  const { approvals, userInputs } = derivePendingThreadRequests(projection);
+  return cleanPreview(
+    request === "approval" ? approvals[0]?.detail : userInputs[0]?.questions[0]?.question,
+  );
+}
+
+/** What the agent said last. The newest message in its thread can be the notice that woke it. */
+function latestAssistantMessage(
+  projection: OrchestrationV2ThreadProjection | null | undefined,
+): OrchestrationV2ConversationMessage | undefined {
+  return projection?.messages.findLast(
+    (message) => message.role === "assistant" && message.text.trim().length > 0,
+  );
+}
+
+function shellAssistantText(shell: OrchestrationV2ThreadShell | null): string | null {
+  const message = shell?.latestVisibleMessage;
+  return message?.role === "assistant" ? message.text : null;
 }
 
 function utcToIso(value: DateTime.Utc | null | undefined): string | null {
@@ -334,6 +420,16 @@ function collectProjectionInterAgentMessages(input: {
       const senderNode = nodeByThreadId.get(message.senderThreadId);
       if (senderNode && senderNode.id !== recipientNode.id) {
         seenIds.add(messageKey);
+        // A task reaches the child as its first message. The parent's record of it says the same,
+        // but loses the text once the child is done.
+        const isTask =
+          message === projection.messages[0] && recipientNode.parentId === senderNode.id;
+        if (
+          isTask &&
+          out.some((entry) => entry.kind === "delegation" && entry.toNodeId === recipientNode.id)
+        ) {
+          continue;
+        }
         const directEdge = edgeIdSet.has(edgeIdOf(senderNode.id, recipientNode.id))
           ? edgeIdOf(senderNode.id, recipientNode.id)
           : edgeIdSet.has(edgeIdOf(recipientNode.id, senderNode.id))
@@ -355,7 +451,7 @@ function collectProjectionInterAgentMessages(input: {
           toTitle: recipientNode.title,
           toThreadId: recipientNode.threadId,
           direction,
-          kind: "direct_message",
+          kind: isTask ? "delegation" : "direct_message",
           text,
           timestampMs: utcToMs(message.createdAt),
           timestampIso: utcToIso(message.createdAt),
@@ -388,7 +484,8 @@ function collectProjectionInterAgentMessages(input: {
           toThreadId: recipientNode.threadId,
           direction: "child_to_parent",
           kind: "notification",
-          text,
+          // The message itself is written for the agent.
+          text: message.notification.summary,
           timestampMs: utcToMs(message.createdAt),
           timestampIso: utcToIso(message.createdAt),
           streaming: message.streaming,
@@ -398,14 +495,18 @@ function collectProjectionInterAgentMessages(input: {
   }
 
   // Include latest assistant message from each non-root child thread so users can watch live child output.
-  if (recipientNode.parentId !== null) {
-    let latestAssistant: OrchestrationV2ConversationMessage | null = null;
-    for (const message of projection.messages) {
-      if (message.role === "assistant" && message.text.trim().length > 0) {
-        latestAssistant = message;
-      }
-    }
-    if (latestAssistant !== null) {
+  // Once the child is done, that message is the result its record already brought.
+  if (
+    recipientNode.parentId !== null &&
+    (recipientNode.active ||
+      !out.some(
+        (entry) =>
+          entry.fromNodeId === recipientNode.id &&
+          (entry.kind === "result" || entry.kind === "error" || entry.kind === "stopped"),
+      ))
+  ) {
+    const latestAssistant = latestAssistantMessage(projection);
+    if (latestAssistant !== undefined) {
       const liveId = `live:${projection.thread.id}:${latestAssistant.id}`;
       if (!seenIds.has(liveId)) {
         seenIds.add(liveId);
@@ -427,8 +528,9 @@ function collectProjectionInterAgentMessages(input: {
           direction: "live",
           kind: "live_output",
           text: latestAssistant.text.trim(),
-          timestampMs: utcToMs(latestAssistant.updatedAt),
-          timestampIso: utcToIso(latestAssistant.updatedAt),
+          // Its last update would make streaming agents trade places all the time.
+          timestampMs: utcToMs(latestAssistant.createdAt),
+          timestampIso: utcToIso(latestAssistant.createdAt),
           streaming: latestAssistant.streaming,
         });
       }
@@ -461,8 +563,9 @@ export function buildAgentGraphModel(input: {
     ? normalizeSubagentStatus(rootShell.activityRunStatus ?? rootShell.status)
     : "idle";
   const rootActive = isOrchestrationV2WorkActive(rootStatus);
+  const rootAttention = rootShell ? ownRequest(rootShell) : null;
   const rootLatestPreview = cleanPreview(
-    rootShell?.latestVisibleMessage?.text ?? rootProjection?.messages.at(-1)?.text ?? null,
+    latestAssistantMessage(rootProjection)?.text ?? shellAssistantText(rootShell),
   );
   const rootMeta = resolveSubagentMetadata(
     {
@@ -490,12 +593,12 @@ export function buildAgentGraphModel(input: {
       providerInstanceId: rootProviderInstanceId,
       driver: rootProvider?.driver,
       status: rootStatus,
+      shownStatus: shownAgentStatus(rootStatus, rootShell),
       active: rootActive,
-      attention: rootShell
-        ? (subagentRequest(rootShell) as "approval" | "user_input" | null)
-        : null,
+      attention: rootAttention,
+      request: requestText(rootAttention, rootProjection),
       latestPreview: rootLatestPreview,
-      promptPreview: null,
+      promptPreview: cleanPreview(rootProjection?.messages[0]?.text),
       startedAt: utcToIso(rootShell?.activityRunStartedAt ?? rootShell?.latestRunStartedAt),
       completedAt: rootActive ? null : utcToIso(rootShell?.latestRunCompletedAt),
       updatedAt: utcToIso(rootShell?.updatedAt),
@@ -505,6 +608,7 @@ export function buildAgentGraphModel(input: {
 
   const addedIds = new Set<string>([rootNodeId]);
   const nodeIdByThreadId = new Map<ThreadId, string>([[rootThreadId, rootNodeId]]);
+  const shellByThreadId = new Map([[rootThreadId, rootShell]]);
   const subagentRecordsForMessages: Array<{
     readonly parentNodeId: string;
     readonly childNodeId: string;
@@ -527,6 +631,7 @@ export function buildAgentGraphModel(input: {
     const parentNodeId =
       parentNodeIdOverride ?? nodeIdByThreadId.get(row.parentThreadId) ?? rootNodeId;
     const { subagent, childShell, workflowGroup } = row;
+    if (row.childThreadId !== null) shellByThreadId.set(row.childThreadId, childShell);
     const isRemote = subagent?.remoteChild !== undefined;
     const title = formatSubagentDisplayTitle(
       nonEmpty(workflowGroup?.workflow.workflowName) ??
@@ -559,20 +664,19 @@ export function buildAgentGraphModel(input: {
     );
     const childProjection =
       row.childThreadId !== null ? input.childProjections.get(row.childThreadId) : undefined;
-    const latestChildAssistant = childProjection?.messages
-      .toReversed()
-      .find((entry) => entry.role === "assistant" && entry.text.trim().length > 0);
-    const latestPreview = cleanPreview(
-      latestChildAssistant?.text ??
-        (subagent ? subagentDetailPreview(subagent) : null) ??
-        childShell?.latestVisibleMessage?.text ??
-        null,
-    );
+    const latestPreview =
+      endReasonPreview(row.status, subagent?.result) ??
+      cleanPreview(
+        latestAssistantMessage(childProjection)?.text ??
+          (subagent ? subagentDetailPreview(subagent) : null) ??
+          shellAssistantText(childShell),
+      );
     const promptPreview = cleanPreview(subagent?.prompt ?? null);
-    const attention =
-      childShell !== null
-        ? (subagentRequest(childShell) as "approval" | "user_input" | null)
-        : null;
+    const request = childShell === null ? null : subagentRequest(childShell);
+    const asksParent =
+      request !== null &&
+      childShell !== null &&
+      parentAnswers(childShell, shellByThreadId.get(row.parentThreadId));
 
     rawNodes.push({
       id: nodeId,
@@ -589,8 +693,10 @@ export function buildAgentGraphModel(input: {
       providerInstanceId,
       driver,
       status: row.status,
+      shownStatus: asksParent ? "waiting" : shownAgentStatus(row.status, childShell, subagent),
       active: row.active,
-      attention,
+      attention: asksParent ? null : request,
+      request: requestText(request, childProjection),
       latestPreview,
       promptPreview,
       startedAt: utcToIso(row.startedAt),
@@ -625,15 +731,14 @@ export function buildAgentGraphModel(input: {
         const memberActive = isOrchestrationV2WorkActive(memberStatus);
         const memberProjection =
           memberThreadId !== null ? input.childProjections.get(memberThreadId) : undefined;
-        const memberAssistant = memberProjection?.messages
-          .toReversed()
-          .find((entry) => entry.role === "assistant" && entry.text.trim().length > 0);
-        const memberPreview = cleanPreview(
-          memberAssistant?.text ??
-            (isTerminalSubagentStatus(member.status)
-              ? (member.error ?? member.result ?? member.progress)
-              : member.progress),
-        );
+        const memberPreview =
+          endReasonPreview(memberStatus, member.error) ??
+          cleanPreview(
+            latestAssistantMessage(memberProjection)?.text ??
+              (isTerminalSubagentStatus(member.status)
+                ? (member.error ?? member.result ?? member.progress)
+                : member.progress),
+          );
         rawNodes.push({
           id: memberNodeId,
           parentId: nodeId,
@@ -648,8 +753,10 @@ export function buildAgentGraphModel(input: {
           providerInstanceId,
           driver,
           status: memberStatus,
+          shownStatus: memberStatus,
           active: memberActive,
           attention: null,
+          request: null,
           latestPreview: memberPreview,
           promptPreview: cleanPreview(member.progress),
           startedAt: member.startedAt,
@@ -718,9 +825,13 @@ export function buildAgentGraphModel(input: {
         providerInstanceId: subagent.providerInstanceId,
         driver: subagent.driver,
         status,
+        shownStatus: shownAgentStatus(status, null, subagent),
         active: isOrchestrationV2WorkActive(status),
         attention: null,
-        latestPreview: cleanPreview(subagentDetailPreview(subagent)),
+        request: null,
+        latestPreview:
+          endReasonPreview(status, subagent.result) ??
+          cleanPreview(subagentDetailPreview(subagent)),
         promptPreview: cleanPreview(subagent.prompt),
         startedAt: utcToIso(subagent.startedAt),
         completedAt: utcToIso(subagent.completedAt),
@@ -836,8 +947,8 @@ export function buildAgentGraphModel(input: {
           toTitle: parentNode.title,
           toThreadId: parentNode.threadId,
           direction: "child_to_parent",
-          kind: subagent.status === "failed" ? "error" : "result",
-          text: resultText,
+          kind: answerKind(subagent.status),
+          text: withoutStatusLine(resultText),
           timestampMs: utcToMs(ts),
           timestampIso: utcToIso(ts),
           streaming: false,
@@ -893,7 +1004,7 @@ export function buildAgentGraphModel(input: {
           toTitle: parentNode.title,
           toThreadId: parentNode.threadId,
           direction: "child_to_parent",
-          kind: member.status === "failed" ? "error" : "result",
+          kind: answerKind(normalizeSubagentStatus(member.status)),
           text: replyText,
           timestampMs: isoToMs(iso),
           timestampIso: iso,
@@ -1107,14 +1218,14 @@ function buildRoundedOrthogonalPath(
 }
 
 export function computeFitAgentGraphViewport(input: {
-  readonly bounds: AgentGraphLayout["bounds"];
+  readonly bounds: AgentGraphLayout["bounds"] | null;
   readonly viewport: { readonly width: number; readonly height: number } | null;
   readonly minZoom?: number;
   readonly maxZoom?: number;
   readonly padding?: number;
 }): { readonly zoom: number; readonly pan: { readonly x: number; readonly y: number } } {
   const { bounds, viewport, minZoom = 0.35, maxZoom = 1, padding = 36 } = input;
-  if (!viewport || viewport.width <= 0 || viewport.height <= 0) {
+  if (!bounds || !viewport || viewport.width <= 0 || viewport.height <= 0) {
     return { zoom: 1, pan: { x: 32, y: 24 } };
   }
   const contentWidth = Math.max(1, bounds.maxX - bounds.minX);

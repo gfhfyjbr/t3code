@@ -22,6 +22,7 @@ import {
   layoutAgentGraph,
   resolveRootThreadIdFromShells,
 } from "./agentGraph.logic";
+import { agentBoardColumns } from "./agentBoard.logic";
 
 const ENV_ID = "env-1" as EnvironmentId;
 const ROOT_ID = "thread-root" as ThreadId;
@@ -43,6 +44,7 @@ function makeShell(overrides: {
   readonly status?: OrchestrationV2ThreadShell["status"];
   readonly runningSubagentCount?: number;
   readonly updatedAt?: string;
+  readonly source?: Partial<OrchestrationV2ThreadShell>;
 }): EnvironmentThreadShell {
   const updatedAt = makeUtc(overrides.updatedAt ?? "2026-12-14T10:00:00.000Z");
   const source = {
@@ -65,6 +67,7 @@ function makeShell(overrides: {
       sideChat: false,
     },
     pendingRuntimeRequest: null,
+    ...overrides.source,
   } as unknown as OrchestrationV2ThreadShell;
 
   return {
@@ -358,6 +361,94 @@ describe("agentGraph.logic", () => {
     expect(directMsg?.fromThreadId).toBe(CHILD_B_ID);
     expect(directMsg?.toThreadId).toBe(ROOT_ID);
     expect(directMsg?.edgeId).toBe(`thread:${ROOT_ID}->thread:${CHILD_B_ID}`);
+  });
+
+  it("puts each agent in the board column that says who has to act next", () => {
+    const askedAt = makeUtc("2026-12-14T10:05:00.000Z");
+    const asks = (kind: "user_input" | "command") =>
+      ({
+        pendingRuntimeRequest: { kind, createdAt: askedAt },
+      }) as unknown as Partial<OrchestrationV2ThreadShell>;
+    const columnsOf = (
+      root: Partial<OrchestrationV2ThreadShell>,
+      children: ReadonlyArray<
+        readonly [
+          title: string,
+          status: OrchestrationV2ThreadShell["status"],
+          source?: Partial<OrchestrationV2ThreadShell>,
+        ]
+      >,
+    ) => {
+      const { nodes } = buildAgentGraphModel({
+        environmentId: ENV_ID,
+        rootThreadId: ROOT_ID,
+        rootShell: makeShell({ id: ROOT_ID, title: "Main", source: root }).source,
+        rootProjection: null,
+        overview: {
+          rows: children.map(([title, status, source]) => ({
+            key: title,
+            parentThreadId: ROOT_ID,
+            childThreadId: title as ThreadId,
+            depth: 0,
+            status,
+            active: status === "running",
+            subagent: null,
+            childShell: makeShell({
+              id: title as ThreadId,
+              title,
+              parentThreadId: ROOT_ID,
+              relationshipToParent: "subagent",
+              status,
+              ...(source ? { source } : {}),
+            }).source,
+            workflowGroup: null,
+          })),
+          workflowMemberDescendants: new Map(),
+        } as unknown as ThreadSubagentsOverview,
+        childProjections: new Map(),
+        providers: undefined,
+        providersByEnvironment: new Map(),
+      });
+      return Object.fromEntries(
+        agentBoardColumns(nodes).map((column) => [
+          column.id,
+          column.nodes.map((node) => node.title),
+        ]),
+      );
+    };
+
+    expect(
+      columnsOf({ status: "running", activityRunStatus: "running" }, [
+        ["Wants approval", "running", asks("command")],
+        ["Asks its working parent", "running", asks("user_input")],
+        ["Works", "running"],
+        ["Was stopped", "interrupted"],
+        ["Broke", "failed"],
+        ["Finished", "completed"],
+      ]),
+    ).toEqual({
+      needs_you: ["Wants approval"],
+      working: ["Main", "Works"],
+      waiting: ["Asks its working parent"],
+      stopped: ["Was stopped", "Broke"],
+      done: ["Finished"],
+    });
+    // The parent has had its turn after the question, so only you can still answer it.
+    expect(
+      columnsOf(
+        {
+          status: "completed",
+          latestRunRequestedAt: makeUtc("2026-12-14T10:06:00.000Z"),
+          pendingBackgroundTasks: [{ kind: "subagent", taskId: "task" }],
+        } as unknown as Partial<OrchestrationV2ThreadShell>,
+        [["Asks", "running", asks("user_input")]],
+      ),
+    ).toEqual({ needs_you: ["Asks"], working: [], waiting: ["Main"], done: [] });
+    expect(columnsOf({ status: "running", ...asks("user_input") }, [])).toEqual({
+      needs_you: ["Main"],
+      working: [],
+      done: [],
+    });
   });
 
   it("lays out nodes cleanly without overlaps in top-down and left-right modes and honors drag offsets", () => {

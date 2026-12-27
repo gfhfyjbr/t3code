@@ -1,32 +1,17 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import { T, useGT, useMessages } from "gt-react";
-import {
-  ArrowDownIcon,
-  ArrowRightIcon,
-  ArrowUpIcon,
-  ArrowUpRightIcon,
-  BotIcon,
-  GitBranchIcon,
-  GitForkIcon,
-  MessageSquareIcon,
-  SquareIcon,
-} from "lucide-react";
+import { T, useGT } from "gt-react";
+import { ArrowDownIcon, ArrowRightIcon, ArrowUpIcon, ArrowUpRightIcon } from "lucide-react";
 import { type CSSProperties, type PointerEvent, type WheelEvent, useRef, useState } from "react";
 
 import type { AgentGraphOrientation } from "../../agentGraphStore";
 import { cn } from "../../lib/utils";
-import { RelativeTime } from "../RelativeTime";
-import { Button } from "../ui/button";
-import { MiddleTruncate } from "../ui/middle-truncate";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { Spinner } from "../ui/spinner";
-import { AgentElapsed } from "../chat/AgentElapsed";
 import {
-  ThreadRelationshipIcon,
-  threadRelationshipStatusLabel,
-} from "../chat/ThreadRelationshipIcon";
-import { EnvironmentSubagentAvatar } from "../chat/V2LifecycleRow";
+  AgentCardActions,
+  AgentCardFooter,
+  AgentCardHeader,
+  AgentRoleBadge,
+  type AgentCardActionProps,
+} from "./AgentCard";
 import {
   AGENT_GRAPH_NODE_HEIGHT,
   AGENT_GRAPH_NODE_WIDTH,
@@ -82,24 +67,13 @@ function nodeCardBorderClass(node: AgentGraphNode, selected: boolean): string {
   return "border-border";
 }
 
-function nodeStatusTextClass(node: AgentGraphNode): string {
-  if (node.attention !== null) return "text-warning-foreground";
-  if (node.status === "failed") return "text-destructive";
-  if (node.active) return "text-info";
-  return "text-muted-foreground";
-}
-
-export function AgentGraphCanvas(props: {
+interface AgentGraphCanvasProps extends AgentCardActionProps {
   readonly environmentId: EnvironmentId;
   readonly layout: AgentGraphLayout;
   readonly orientation: AgentGraphOrientation;
   readonly zoom: number;
   readonly pan: { readonly x: number; readonly y: number };
-  readonly selectedNodeId: string | null;
   readonly selectedEdgeId: string | null;
-  readonly providersByEnvironment: ReadonlyMap<string, ReadonlyArray<ServerProvider>>;
-  readonly stoppingNodeId: string | null;
-  readonly canStopNode: (node: AgentGraphNode) => boolean;
   readonly onPanChange: (next: { readonly x: number; readonly y: number }) => void;
   readonly onZoomChange: (
     nextZoom: number,
@@ -107,12 +81,12 @@ export function AgentGraphCanvas(props: {
   ) => void;
   readonly onNodeDrag: (nodeId: string, deltaX: number, deltaY: number) => void;
   readonly onOpenNodeChat: (node: AgentGraphNode) => void;
-  readonly onSelectNode: (nodeId: string | null) => void;
   readonly onSelectEdge: (edgeId: string | null) => void;
-  readonly onStopNode: (node: AgentGraphNode) => void;
-}) {
+  readonly onClearSelection: () => void;
+}
+
+export function AgentGraphCanvas(props: AgentGraphCanvasProps) {
   const gt = useGT();
-  const m = useMessages();
   const viewportRef = useRef<HTMLDivElement>(null);
   const panSessionRef = useRef<CanvasPanSession | null>(null);
   const nodeDragRef = useRef<NodeDragSession | null>(null);
@@ -152,10 +126,7 @@ export function AgentGraphCanvas(props: {
       DRAG_THRESHOLD_PX;
     panSessionRef.current = null;
     setIsPanning(false);
-    if (!moved) {
-      props.onSelectNode(null);
-      props.onSelectEdge(null);
-    }
+    if (!moved) props.onClearSelection();
   };
 
   const handleWheel = (event: WheelEvent<HTMLDivElement>) => {
@@ -367,7 +338,6 @@ export function AgentGraphCanvas(props: {
               style={badgeStyle}
               onClick={(event) => {
                 event.stopPropagation();
-                props.onSelectNode(null);
                 props.onSelectEdge(selected ? null : edge.id);
               }}
               className={cn(
@@ -388,34 +358,12 @@ export function AgentGraphCanvas(props: {
         {props.layout.nodes.map(({ node, x, y }) => {
           const selected = props.selectedNodeId === node.id;
           const isDragging = draggingNodeId === node.id;
-          const providers = props.providersByEnvironment.get(node.environmentId);
-          const provider = providers?.find((entry) => entry.instanceId === node.providerInstanceId);
-          const canStop = props.canStopNode(node);
           const canOpenChat = node.threadId !== null || node.remoteChild !== null;
-          const statusLabel =
-            node.attention === "approval"
-              ? gt`Needs approval`
-              : node.attention === "user_input"
-                ? gt`Needs input`
-                : threadRelationshipStatusLabel(node.status, m);
-          const roleLabel =
-            node.kind === "root"
-              ? gt({ context: "agent graph node role" })`Parent`
-              : node.kind === "workflow"
-                ? gt({ context: "agent graph node role" })`Workflow`
-                : node.kind === "remote"
-                  ? (node.remoteChild?.label ?? gt({ context: "agent graph node role" })`Remote`)
-                  : gt({ context: "agent graph node role" })`Subagent`;
           const nodeStyle: CSSProperties = {
             left: `${x}px`,
             top: `${y}px`,
             width: `${AGENT_GRAPH_NODE_WIDTH}px`,
             height: `${AGENT_GRAPH_NODE_HEIGHT}px`,
-          };
-          const elapsedAgent = {
-            status: node.status,
-            startedAt: node.startedAt,
-            completedAt: node.completedAt,
           };
 
           return (
@@ -442,147 +390,36 @@ export function AgentGraphCanvas(props: {
                 isDragging && "z-30 cursor-grabbing shadow-md",
               )}
             >
-              <div className="flex min-w-0 items-start gap-2.5">
-                {node.providerInstanceId ? (
-                  <EnvironmentSubagentAvatar
-                    environmentId={props.environmentId}
-                    providerInstanceId={node.providerInstanceId}
-                    driver={node.driver}
-                    remote={node.remoteChild ?? undefined}
-                    status={node.status}
-                  />
-                ) : (
-                  <span className="flex size-6 shrink-0 items-center justify-center rounded-full border border-border/70 bg-muted">
-                    <ThreadRelationshipIcon
-                      driver={node.driver}
-                      provider={provider}
-                      fallbackIcon={BotIcon}
-                      status={node.status}
-                    />
-                  </span>
-                )}
-                <div className="min-w-0 flex-1">
+              <AgentCardHeader
+                environmentId={props.environmentId}
+                node={node}
+                title={
                   <div className="flex min-w-0 items-center gap-1.5">
                     <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
                       {node.title}
                     </span>
-                    <span
-                      className={cn(
-                        "shrink-0 rounded-full px-1.5 py-0.5 text-2xs font-medium",
-                        node.kind === "root"
-                          ? "bg-primary/12 text-primary"
-                          : "bg-muted text-muted-foreground",
-                      )}
-                    >
-                      {roleLabel}
-                    </span>
+                    <AgentRoleBadge node={node} />
                   </div>
-                  <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
-                    <span
-                      className={cn(
-                        "inline-flex shrink-0 items-center gap-1 font-medium",
-                        nodeStatusTextClass(node),
-                      )}
-                    >
-                      {node.active ? <Spinner size="xs" /> : null}
-                      {statusLabel}
-                    </span>
-                    {node.startedAt ? (
-                      <>
-                        <span aria-hidden>·</span>
-                        <span className="shrink-0 tabular-nums">
-                          <AgentElapsed
-                            environmentId={props.environmentId}
-                            agent={elapsedAgent}
-                            compact
-                          />
-                        </span>
-                      </>
-                    ) : node.updatedAt ? (
-                      <>
-                        <span aria-hidden>·</span>
-                        <span className="shrink-0 tabular-nums">
-                          <RelativeTime timestamp={node.updatedAt} />
-                        </span>
-                      </>
-                    ) : null}
-                    {node.modelLabel ? (
-                      <>
-                        <span aria-hidden>·</span>
-                        <span className="min-w-0 truncate">{node.modelLabel}</span>
-                      </>
-                    ) : null}
-                  </div>
-                </div>
-              </div>
+                }
+              />
 
               <p className="line-clamp-2 min-h-8 text-xs leading-4 text-muted-foreground">
-                {node.latestPreview ??
+                {node.request ??
+                  node.latestPreview ??
                   node.promptPreview ??
                   (node.active ? gt`Working…` : gt`Click to open conversation`)}
               </p>
 
-              <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-1.5 text-2xs text-muted-foreground">
-                <div className="flex min-w-0 items-center gap-2">
-                  {node.branchLabel ? (
-                    <span className="inline-flex min-w-0 max-w-24 items-center gap-0.5 font-mono">
-                      <GitBranchIcon aria-hidden className="size-2.5 shrink-0" />
-                      <MiddleTruncate value={node.branchLabel} showTitle={false} />
-                    </span>
-                  ) : null}
-                  {node.childCount > 0 ? (
-                    <span className="inline-flex shrink-0 items-center gap-0.5 tabular-nums">
-                      <GitForkIcon aria-hidden className="size-3" />
-                      {node.childCount}
-                    </span>
-                  ) : null}
-                  <span className="inline-flex shrink-0 items-center gap-0.5 tabular-nums">
-                    <MessageSquareIcon aria-hidden className="size-3" />
-                    {node.messageCount}
-                  </span>
-                </div>
-
+              <AgentCardFooter node={node}>
                 <div className="flex shrink-0 items-center gap-1" data-agent-graph-node-action="">
-                  <SharedTooltipTrigger
-                    render={
-                      <Button
-                        aria-label={gt`Inspect messages for ${{ title: node.title }}`}
-                        size="icon-micro"
-                        variant={selected ? "secondary" : "ghost"}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          props.onSelectEdge(null);
-                          props.onSelectNode(selected ? null : node.id);
-                        }}
-                      >
-                        <MessageSquareIcon className="size-3" />
-                      </Button>
-                    }
-                    label={gt`Filter messages for this node`}
+                  <AgentCardActions
+                    node={node}
+                    selectedNodeId={props.selectedNodeId}
+                    stoppingNodeId={props.stoppingNodeId}
+                    canStopNode={props.canStopNode}
+                    onInspectNode={props.onInspectNode}
+                    onStopNode={props.onStopNode}
                   />
-                  {canStop ? (
-                    <SharedTooltipTrigger
-                      render={
-                        <Button
-                          aria-label={gt`Stop ${{ title: node.title }}`}
-                          disabled={props.stoppingNodeId !== null}
-                          size="icon-micro"
-                          variant="ghost"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            props.onStopNode(node);
-                          }}
-                        >
-                          {props.stoppingNodeId === node.id ? (
-                            <Spinner size="xs" />
-                          ) : (
-                            <SquareIcon className="size-2.5 fill-current text-destructive" />
-                          )}
-                        </Button>
-                      }
-                      label={gt`Stop agent`}
-                    />
-                  ) : null}
                   {canOpenChat ? (
                     <span className="inline-flex items-center gap-0.5 font-medium text-foreground/75 transition-colors group-hover/graph-node:text-foreground">
                       <T context="action on agent graph node">Chat</T>
@@ -590,7 +427,7 @@ export function AgentGraphCanvas(props: {
                     </span>
                   ) : null}
                 </div>
-              </div>
+              </AgentCardFooter>
             </div>
           );
         })}

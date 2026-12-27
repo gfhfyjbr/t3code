@@ -31,7 +31,10 @@ function formatElapsedSeconds(totalSeconds: number, resolve: MessageResolver): s
   );
 }
 
-function formatCompactElapsedSeconds(totalSeconds: number, resolve: MessageResolver): string {
+export function formatCompactElapsedSeconds(
+  totalSeconds: number,
+  resolve: MessageResolver,
+): string {
   const seconds = Math.max(0, Math.floor(totalSeconds));
   if (seconds < 60) return resolve(msg({ context: "elapsed time, seconds" })`${{ seconds }}s`);
   const minutes = Math.floor(seconds / 60);

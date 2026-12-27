@@ -15,7 +15,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
-import { ChevronDownIcon, NetworkIcon } from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -54,6 +54,7 @@ import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useAgentViewEntry } from "../agentGraph/agentViews";
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -75,7 +76,7 @@ interface ChatHeaderProps {
   onNewThreadInProject?: (() => void) | undefined;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
-  onOpenAgentGraph?: (() => void) | undefined;
+  onOpenAgentView?: (() => void) | undefined;
   hasActiveSubagents?: boolean | undefined;
 }
 
@@ -105,11 +106,12 @@ export const ChatHeader = memo(function ChatHeader({
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
-  onOpenAgentGraph,
+  onOpenAgentView,
   hasActiveSubagents,
 }: ChatHeaderProps) {
   const gt = useGT();
   const m = useMessages();
+  const agentView = useAgentViewEntry();
   const projects = useProjects();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const iconFallbacks = useProjectIconFallbacks(activeProject, projectGroupingSettings);
@@ -490,24 +492,22 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
-      {onOpenAgentGraph ? (
+      {onOpenAgentView ? (
         <div className="shrink-0 [-webkit-app-region:no-drag]">
           <SharedTooltipTrigger
             render={
               <Button
-                aria-label={gt`Open agent graph`}
+                aria-label={m(agentView.openLabel)}
                 size="xs"
                 variant="ghost"
-                onClick={onOpenAgentGraph}
+                onClick={onOpenAgentView}
               />
             }
-            label={gt`Open agent graph`}
+            label={m(agentView.openLabel)}
             side="bottom"
           >
-            <NetworkIcon className="size-3.5" />
-            <span className="hidden sm:inline">
-              <T>Graph</T>
-            </span>
+            <agentView.icon className="size-3.5" />
+            <span className="hidden sm:inline">{m(agentView.label)}</span>
             {hasActiveSubagents ? (
               <span aria-hidden className="size-1.5 rounded-full bg-info" />
             ) : null}

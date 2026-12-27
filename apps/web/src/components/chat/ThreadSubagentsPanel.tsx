@@ -44,12 +44,12 @@ import {
   ChevronDownIcon,
   GitBranchIcon,
   GitForkIcon,
-  NetworkIcon,
   SquareIcon,
 } from "lucide-react";
 import { createContext, Fragment, use, useState, type ReactNode } from "react";
 
-import { openAgentGraph } from "~/agentGraphStore";
+import { openAgentView } from "~/agentGraphStore";
+import { useAgentViewEntry } from "~/components/agentGraph/agentViews";
 import { RelativeTime } from "~/components/RelativeTime";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
 import { openSideThread } from "~/lib/sideChatPane";
@@ -872,6 +872,7 @@ export function ThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
 function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const m = useMessages();
+  const agentView = useAgentViewEntry();
   const navigate = useNavigate();
   const { environmentId, threadId } = threadRef;
 
@@ -1096,9 +1097,14 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
                 },
               )}`}
             </span>
-            <Button size="xs" variant="ghost" onClick={() => openAgentGraph(threadRef)}>
-              <NetworkIcon className="size-3" />
-              <T>Graph</T>
+            <Button
+              aria-label={m(agentView.openLabel)}
+              size="xs"
+              variant="ghost"
+              onClick={() => openAgentView(threadRef)}
+            >
+              <agentView.icon className="size-3" />
+              {m(agentView.label)}
             </Button>
           </footer>
         </div>

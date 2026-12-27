@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { deriveThreadSubagentsOverview } from "@t3tools/client-runtime/state/thread-subagents";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -14,7 +14,6 @@ import {
   Maximize2Icon,
   MessageSquareIcon,
   MinusIcon,
-  NetworkIcon,
   PlusIcon,
   RotateCcwIcon,
   Rows3Icon,
@@ -22,14 +21,16 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { closeAgentGraph, useAgentGraphStore } from "../../agentGraphStore";
+import { closeAgentView, useAgentGraphStore } from "../../agentGraphStore";
 import { isElectron } from "../../env";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { WORKSPACE_CARD_CLASS } from "../../workspaceCard";
 import {
   useDescendantSubagentShells,
   useHiddenThreadKeys,
+  useProject,
   useQuietThreadProjection,
   useQuietThreadShell,
   useQuietThreadShells,
@@ -52,6 +53,8 @@ import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { AgentBoard } from "./AgentBoard";
 import { AgentGraphCanvas } from "./AgentGraphCanvas";
 import { AgentGraphMessageFeed } from "./AgentGraphMessageFeed";
 import {
@@ -62,6 +65,7 @@ import {
   resolveRootThreadIdFromShells,
   type AgentGraphNode,
 } from "./agentGraph.logic";
+import { AGENT_VIEWS, useAgentViewEntry } from "./agentViews";
 
 const MAX_LIVE_CHILD_SUBSCRIPTIONS = 12;
 
@@ -118,7 +122,7 @@ function AgentGraphRemoteNodeNavigator({
       return;
     }
     const connected = targetEnv?.connection.phase === "connected";
-    closeAgentGraph();
+    closeAgentView();
     if (connected) {
       void navigate({
         to: "/$environmentId/$threadId",
@@ -161,10 +165,15 @@ function FocusedAgentGraphView({
   const rootProjection =
     useAtomValue(environmentThreadDetails.threadAtom(rootRef))?.projection ?? null;
   const rootShell = useQuietThreadShell(rootRef)?.source ?? null;
+  const project = useProject(
+    rootShell === null ? null : scopeProjectRef(environmentId, rootShell.projectId),
+  );
   const descendantShells = useDescendantSubagentShells(rootRef);
   const providersByEnvironment = useEnvironmentProviders();
   const hiddenKeys = useHiddenThreadKeys();
   const reopenedRemoteTasks = useReopenedRemoteTasks(rootRef);
+  const view = useAgentGraphStore((state) => state.view);
+  const setView = useAgentGraphStore((state) => state.setView);
   const orientation = useAgentGraphStore((state) => state.orientation);
   const setOrientation = useAgentGraphStore((state) => state.setOrientation);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -238,7 +247,10 @@ function FocusedAgentGraphView({
   >(() => new Map());
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
-  const [showMessages, setShowMessages] = useState(true);
+  // The feed starts open only where it leaves room for the agents beside it.
+  const roomForMessages = useMediaQuery("xl");
+  const [messagesChoice, setMessagesChoice] = useState<boolean | null>(null);
+  const showMessages = messagesChoice ?? roomForMessages;
   const [stoppingNodeId, setStoppingNodeId] = useState<string | null>(null);
   const [pendingRemoteNode, setPendingRemoteNode] = useState<AgentGraphNode | null>(null);
 
@@ -253,16 +265,20 @@ function FocusedAgentGraphView({
       );
     });
 
-  const layout = layoutAgentGraph({
-    nodes: graphModel.nodes,
-    edges: graphModel.edges,
-    orientation,
-    offsets: nodeOffsets,
-    viewport: canvasSize,
-  });
+  // A big tree is slow to lay out, so the board skips it.
+  const layout =
+    view === "graph"
+      ? layoutAgentGraph({
+          nodes: graphModel.nodes,
+          edges: graphModel.edges,
+          orientation,
+          offsets: nodeOffsets,
+          viewport: canvasSize,
+        })
+      : null;
 
   const autoViewport = computeFitAgentGraphViewport({
-    bounds: layout.bounds,
+    bounds: layout?.bounds ?? null,
     viewport: canvasSize,
   });
   const zoom = manualViewport?.zoom ?? autoViewport.zoom;
@@ -301,22 +317,36 @@ function FocusedAgentGraphView({
     });
   };
 
+  const clearSelection = () => {
+    setSelectedNodeId(null);
+    setSelectedEdgeId(null);
+  };
+
+  const showNodeMessages = (nodeId: string) => {
+    setSelectedEdgeId(null);
+    setSelectedNodeId(nodeId);
+    setMessagesChoice(true);
+  };
+
+  const handleInspectNode = (node: AgentGraphNode) => {
+    if (selectedNodeId === node.id) clearSelection();
+    else showNodeMessages(node.id);
+  };
+
   const handleOpenNodeChat = (node: AgentGraphNode) => {
     if (node.remoteChild !== null) {
       setPendingRemoteNode(node);
       return;
     }
     if (node.threadId !== null) {
-      closeAgentGraph();
+      closeAgentView();
       void navigate({
         to: "/$environmentId/$threadId",
         params: buildThreadRouteParams(scopeThreadRef(node.environmentId, node.threadId)),
       });
       return;
     }
-    setSelectedEdgeId(null);
-    setSelectedNodeId(node.id);
-    setShowMessages(true);
+    showNodeMessages(node.id);
   };
 
   const handleOpenNodeById = (nodeId: string) => {
@@ -336,6 +366,8 @@ function FocusedAgentGraphView({
       canOperateWorkflow,
     });
   };
+
+  const canStopNode = (node: AgentGraphNode) => resolveNodeStopTarget(node) !== null;
 
   const handleStopNode = async (node: AgentGraphNode) => {
     if (stoppingNodeId !== null) return;
@@ -389,15 +421,16 @@ function FocusedAgentGraphView({
         )}
       >
         <div className="flex min-w-0 items-center gap-2">
-          <Button aria-label={gt`Back to chat`} size="sm" variant="ghost" onClick={closeAgentGraph}>
+          <Button aria-label={gt`Back to chat`} size="sm" variant="ghost" onClick={closeAgentView}>
             <ArrowLeftIcon className="size-3.5" />
-            <T>Back</T>
+            <span className="hidden sm:inline">
+              <T>Back</T>
+            </span>
           </Button>
-          <span aria-hidden className="h-4 w-px bg-border" />
+          <span aria-hidden className="hidden h-4 w-px bg-border sm:block" />
           <div className="flex min-w-0 items-center gap-1.5">
-            <NetworkIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
             {familyOptions.length > 1 ? (
-              <div className="w-48 sm:w-64">
+              <div className="w-48 min-w-0 sm:w-64">
                 <Select
                   value={selectedFamilyKey}
                   onValueChange={(value) => {
@@ -445,13 +478,21 @@ function FocusedAgentGraphView({
           </div>
           <span className="hidden shrink-0 items-center gap-1.5 text-xs tabular-nums text-muted-foreground lg:inline-flex">
             <span>
-              {gt`${plural(
-                { count: graphModel.nodes.length },
-                {
-                  one: part`${{ count: graphModel.nodes.length }} node`,
-                  other: part`${{ count: graphModel.nodes.length }} nodes`,
-                },
-              )}`}
+              {view === "graph"
+                ? gt`${plural(
+                    { count: graphModel.nodes.length },
+                    {
+                      one: part`${{ count: graphModel.nodes.length }} node`,
+                      other: part`${{ count: graphModel.nodes.length }} nodes`,
+                    },
+                  )}`
+                : gt`${plural(
+                    { count: graphModel.nodes.length },
+                    {
+                      one: part`${{ count: graphModel.nodes.length }} agent`,
+                      other: part`${{ count: graphModel.nodes.length }} agents`,
+                    },
+                  )}`}
             </span>
             {graphModel.activeCount > 0 ? (
               <>
@@ -465,95 +506,120 @@ function FocusedAgentGraphView({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          <SharedTooltipTrigger
-            render={
-              <Button
-                aria-label={
-                  orientation === "top-down"
-                    ? gt`Switch to left-to-right layout`
-                    : gt`Switch to top-to-bottom layout`
+          {view === "graph" ? (
+            <>
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    aria-label={
+                      orientation === "top-down"
+                        ? gt`Switch to left-to-right layout`
+                        : gt`Switch to top-to-bottom layout`
+                    }
+                    size="icon-sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setOrientation(orientation === "top-down" ? "left-right" : "top-down");
+                      setNodeOffsets(new Map());
+                      setManualViewport(null);
+                    }}
+                  >
+                    {orientation === "top-down" ? (
+                      <Columns3Icon className="size-3.5" />
+                    ) : (
+                      <Rows3Icon className="size-3.5" />
+                    )}
+                  </Button>
                 }
-                size="icon-sm"
-                variant="ghost"
-                onClick={() => {
-                  setOrientation(orientation === "top-down" ? "left-right" : "top-down");
-                  setNodeOffsets(new Map());
-                  setManualViewport(null);
-                }}
-              >
-                {orientation === "top-down" ? (
-                  <Columns3Icon className="size-3.5" />
-                ) : (
-                  <Rows3Icon className="size-3.5" />
-                )}
-              </Button>
-            }
-            label={orientation === "top-down" ? gt`Left-to-right layout` : gt`Top-to-bottom layout`}
-            side="bottom"
-          />
+                label={
+                  orientation === "top-down" ? gt`Left-to-right layout` : gt`Top-to-bottom layout`
+                }
+                side="bottom"
+              />
 
-          <div className="hidden items-center gap-0.5 rounded-lg border border-border/70 bg-muted/30 p-0.5 sm:flex">
-            <Button
-              aria-label={gt`Zoom out`}
-              size="icon-xs"
-              variant="ghost"
-              onClick={() => adjustZoom(-0.15)}
-            >
-              <MinusIcon className="size-3" />
-            </Button>
-            <span className="min-w-10 text-center font-mono text-2xs tabular-nums text-muted-foreground">
-              {Math.round(zoom * 100)}%
-            </span>
-            <Button
-              aria-label={gt`Zoom in`}
-              size="icon-xs"
-              variant="ghost"
-              onClick={() => adjustZoom(0.15)}
-            >
-              <PlusIcon className="size-3" />
-            </Button>
-          </div>
-
-          <SharedTooltipTrigger
-            render={
-              <Button
-                aria-label={gt`Fit graph to view`}
-                size="icon-sm"
-                variant="ghost"
-                onClick={fitView}
-              >
-                <Maximize2Icon className="size-3.5" />
-              </Button>
-            }
-            label={gt`Fit to view`}
-            side="bottom"
-          />
-
-          {hasManualOffsets ? (
-            <SharedTooltipTrigger
-              render={
+              <div className="hidden items-center gap-0.5 rounded-lg border border-border/70 bg-muted/30 p-0.5 sm:flex">
                 <Button
-                  aria-label={gt`Reset node positions`}
-                  size="icon-sm"
+                  aria-label={gt`Zoom out`}
+                  size="icon-xs"
                   variant="ghost"
-                  onClick={() => {
-                    setNodeOffsets(new Map());
-                    setManualViewport(null);
-                  }}
+                  onClick={() => adjustZoom(-0.15)}
                 >
-                  <RotateCcwIcon className="size-3.5" />
+                  <MinusIcon className="size-3" />
                 </Button>
-              }
-              label={gt`Reset positions`}
-              side="bottom"
-            />
+                <span className="min-w-10 text-center font-mono text-2xs tabular-nums text-muted-foreground">
+                  {Math.round(zoom * 100)}%
+                </span>
+                <Button
+                  aria-label={gt`Zoom in`}
+                  size="icon-xs"
+                  variant="ghost"
+                  onClick={() => adjustZoom(0.15)}
+                >
+                  <PlusIcon className="size-3" />
+                </Button>
+              </div>
+
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    aria-label={gt`Fit graph to view`}
+                    size="icon-sm"
+                    variant="ghost"
+                    onClick={fitView}
+                  >
+                    <Maximize2Icon className="size-3.5" />
+                  </Button>
+                }
+                label={gt`Fit to view`}
+                side="bottom"
+              />
+
+              {hasManualOffsets ? (
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      aria-label={gt`Reset node positions`}
+                      size="icon-sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setNodeOffsets(new Map());
+                        setManualViewport(null);
+                      }}
+                    >
+                      <RotateCcwIcon className="size-3.5" />
+                    </Button>
+                  }
+                  label={gt`Reset positions`}
+                  side="bottom"
+                />
+              ) : null}
+            </>
           ) : null}
+
+          <ToggleGroup
+            aria-label={gt`How to show the agents`}
+            size="sm"
+            value={[view]}
+            onValueChange={(next) => {
+              if (next[0] === "graph" || next[0] === "board") setView(next[0]);
+            }}
+          >
+            {(["graph", "board"] as const).map((id) => {
+              const { icon: Icon, label } = AGENT_VIEWS[id];
+              return (
+                <Toggle key={id} value={id} aria-label={m(label)}>
+                  <Icon aria-hidden />
+                  <span className="hidden sm:inline">{m(label)}</span>
+                </Toggle>
+              );
+            })}
+          </ToggleGroup>
 
           <Button
             aria-pressed={showMessages}
             size="sm"
             variant={showMessages ? "secondary" : "ghost"}
-            onClick={() => setShowMessages((value) => !value)}
+            onClick={() => setMessagesChoice(!showMessages)}
           >
             <MessageSquareIcon className="size-3.5" />
             <span className="hidden sm:inline">
@@ -571,43 +637,64 @@ function FocusedAgentGraphView({
           ref={observeCanvasHost}
           className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", WORKSPACE_CARD_CLASS)}
         >
-          <AgentGraphCanvas
-            environmentId={environmentId}
-            layout={layout}
-            orientation={orientation}
-            zoom={zoom}
-            pan={pan}
-            selectedNodeId={selectedNodeId}
-            selectedEdgeId={selectedEdgeId}
-            providersByEnvironment={providersByEnvironment}
-            stoppingNodeId={stoppingNodeId}
-            canStopNode={(node) => resolveNodeStopTarget(node) !== null}
-            onPanChange={(nextPan) =>
-              setManualViewport((current) => ({
-                zoom: current?.zoom ?? autoViewport.zoom,
-                pan: nextPan,
-              }))
-            }
-            onZoomChange={(nextZoom, nextPan) =>
-              setManualViewport((current) => ({
-                zoom: nextZoom,
-                pan: nextPan ?? current?.pan ?? autoViewport.pan,
-              }))
-            }
-            onNodeDrag={handleNodeDrag}
-            onOpenNodeChat={handleOpenNodeChat}
-            onSelectNode={setSelectedNodeId}
-            onSelectEdge={setSelectedEdgeId}
-            onStopNode={(node) => void handleStopNode(node)}
-          />
+          {layout === null ? (
+            <AgentBoard
+              environmentId={environmentId}
+              nodes={graphModel.nodes}
+              projections={
+                rootProjection === null
+                  ? childProjections
+                  : new Map(childProjections).set(rootThreadId, rootProjection)
+              }
+              projectRoot={project?.workspaceRoot}
+              selectedNodeId={selectedNodeId}
+              stoppingNodeId={stoppingNodeId}
+              canStopNode={canStopNode}
+              onOpenNodeChat={handleOpenNodeChat}
+              onInspectNode={handleInspectNode}
+              onStopNode={(node) => void handleStopNode(node)}
+            />
+          ) : (
+            <AgentGraphCanvas
+              environmentId={environmentId}
+              layout={layout}
+              orientation={orientation}
+              zoom={zoom}
+              pan={pan}
+              selectedNodeId={selectedNodeId}
+              selectedEdgeId={selectedEdgeId}
+              stoppingNodeId={stoppingNodeId}
+              canStopNode={canStopNode}
+              onPanChange={(nextPan) =>
+                setManualViewport((current) => ({
+                  zoom: current?.zoom ?? autoViewport.zoom,
+                  pan: nextPan,
+                }))
+              }
+              onZoomChange={(nextZoom, nextPan) =>
+                setManualViewport((current) => ({
+                  zoom: nextZoom,
+                  pan: nextPan ?? current?.pan ?? autoViewport.pan,
+                }))
+              }
+              onNodeDrag={handleNodeDrag}
+              onOpenNodeChat={handleOpenNodeChat}
+              onInspectNode={handleInspectNode}
+              onSelectEdge={(edgeId) => {
+                setSelectedNodeId(null);
+                setSelectedEdgeId(edgeId);
+              }}
+              onClearSelection={clearSelection}
+              onStopNode={(node) => void handleStopNode(node)}
+            />
+          )}
 
           {graphModel.nodes.length <= 1 ? (
             <div className="pointer-events-none absolute inset-x-0 bottom-5 flex justify-center px-4">
               <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-xl border border-border bg-card/95 px-3.5 py-2 text-xs text-muted-foreground shadow-sm">
                 <span>
                   <T>
-                    No subagents in this thread yet. Click the node to return to chat, or switch to
-                    another tree.
+                    No subagents in this thread yet. Go back to the chat, or switch to another tree.
                   </T>
                 </span>
                 {familyOptions
@@ -641,10 +728,7 @@ function FocusedAgentGraphView({
             messages={graphModel.messages}
             selectedNodeId={selectedNodeId}
             selectedEdgeId={selectedEdgeId}
-            onClearFilter={() => {
-              setSelectedNodeId(null);
-              setSelectedEdgeId(null);
-            }}
+            onClearFilter={clearSelection}
             onOpenNodeById={handleOpenNodeById}
           />
         ) : null}
@@ -661,6 +745,7 @@ export function AgentGraphOverlay({
   const open = useAgentGraphStore((state) => state.open);
   const focusRef = useAgentGraphStore((state) => state.focusRef);
   const setFocusRef = useAgentGraphStore((state) => state.setFocusRef);
+  const { icon: ViewIcon } = useAgentViewEntry();
   const router = useRouter();
   const allShells = useQuietThreadShells();
 
@@ -670,11 +755,11 @@ export function AgentGraphOverlay({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented) {
         event.preventDefault();
-        closeAgentGraph();
+        closeAgentView();
       }
     };
     const unsubscribeRoute = router.subscribe("onResolved", () => {
-      closeAgentGraph();
+      closeAgentView();
     });
     window.addEventListener("keydown", onKeyDown);
     return () => {
@@ -716,16 +801,14 @@ export function AgentGraphOverlay({
             WORKSPACE_CARD_CLASS,
           )}
         >
-          <NetworkIcon aria-hidden className="size-8 text-muted-foreground/60" />
+          <ViewIcon aria-hidden className="size-8 text-muted-foreground/60" />
           <p className="text-sm font-medium text-foreground">
             <T>No agent threads yet</T>
           </p>
           <p className="max-w-sm text-xs text-muted-foreground">
-            <T>
-              Start a thread or spawn subagents to visualize their node graph and messages here.
-            </T>
+            <T>Start a thread or spawn subagents to see them and their messages here.</T>
           </p>
-          <Button size="sm" variant="outline" onClick={closeAgentGraph}>
+          <Button size="sm" variant="outline" onClick={closeAgentView}>
             <T>Back</T>
           </Button>
         </div>
