@@ -53,6 +53,7 @@ import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import {
+  useTabReselect,
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
@@ -139,6 +140,9 @@ export function IssuesScreen(
       offset: tab.scrollOffset - contentTopInset,
       animated: false,
     });
+  });
+  useTabReselect("issues", () => {
+    void listRef.current?.scrollToOffset({ offset: -contentTopInset, animated: true });
   });
   const debouncedQuery = useDebouncedValue(issueSearchQuery(tab.query), 300);
   const query = tab.searchMode === "resting" ? "" : debouncedQuery;

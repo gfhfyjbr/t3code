@@ -134,6 +134,7 @@ import { FabTopContext, useFabScroll } from "./FabScrollContext";
 import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
 import { holdLaunchSplashForHomeRows, settleLaunchSplashHomeRows } from "./home-launch-splash";
 import {
+  useTabReselect,
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
@@ -361,6 +362,9 @@ export function HomeScreen(props: HomeScreenProps) {
       offset: restoredOffset - contentTopInset,
       animated: false,
     });
+  });
+  useTabReselect("threads", () => {
+    void listRef.current?.scrollToOffset({ offset: -contentTopInset, animated: true });
   });
   const swipeRowActivation = createSwipeRowActivation();
   const activateVisibleRows = (rows: ReadonlyArray<HomeListItem>) => {

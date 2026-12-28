@@ -51,6 +51,7 @@ import {
 } from "./pullRequestList";
 import { useDebouncedValue } from "../../state/queries";
 import {
+  useTabReselect,
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
@@ -124,6 +125,9 @@ export function PullRequestsScreen(
       offset: tab.scrollOffset - contentTopInset,
       animated: false,
     });
+  });
+  useTabReselect("pullRequests", () => {
+    void listRef.current?.scrollToOffset({ offset: -contentTopInset, animated: true });
   });
   const maintainVisiblePosition = {
     data: tab.searchMode === "resting",

@@ -1,4 +1,4 @@
-import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomMount, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { createContext, use, useMemo, useState, type Dispatch, type ReactNode } from "react";
@@ -32,9 +32,18 @@ export const WorkspaceTabsContext = createContext<{
   readonly recordScrollOffset: (tab: WorkspaceSearchTab, offset: number) => void;
   /** Leaves search and returns the list to where it was when search began. */
   readonly cancelSearch: (tab: WorkspaceSearchTab) => void;
+  readonly reselectedAtom: Atom.Atom<ReselectedTab | null>;
+  /** Tells the list of the tab on screen that its tab was tapped again; see `useTabReselect`. */
+  readonly reselect: (tab: WorkspaceTab) => void;
 } | null>(null);
 
+/** A new object per tap, so a second tap on the same tab is news too. */
+interface ReselectedTab {
+  readonly tab: WorkspaceTab;
+}
+
 const noWorkspaceTabsAtom = Atom.make<WorkspaceTabsState | null>(null);
+const noReselectedTabAtom = Atom.make<ReselectedTab | null>(null);
 
 export function useWorkspaceTabControls() {
   return use(WorkspaceTabsContext);
@@ -55,6 +64,14 @@ export function useWorkspaceTabs() {
   const controls = use(WorkspaceTabsContext);
   const state = useWorkspaceTabsSelector((current) => current);
   return useMemo(() => (controls && state ? { ...controls, state } : null), [controls, state]);
+}
+
+/** Runs when the user taps the tab they are already on, which takes its list to the top. */
+export function useTabReselect(tab: WorkspaceTab, onReselect: () => void) {
+  const reselectedAtom = use(WorkspaceTabsContext)?.reselectedAtom ?? noReselectedTabAtom;
+  useAtomSubscribe(reselectedAtom, (reselected) => {
+    if (reselected?.tab === tab) onReselect();
+  });
 }
 
 type MobilePreferencesResult = Atom.Type<typeof mobilePreferencesAtom>;
@@ -94,6 +111,7 @@ function createWorkspaceTabsModel(selectedTab?: WorkspaceTab) {
     resolved: Atom.make((get) =>
       resolveWorkspaceTabsSelection(get(stored), get(mobilePreferencesAtom)),
     ),
+    reselected: Atom.make<ReselectedTab | null>(null),
     getScrollOffset: (tab: WorkspaceSearchTab) => scrollOffsets[tab],
     recordScrollOffset: (tab: WorkspaceSearchTab, offset: number) => {
       scrollOffsets[tab] = offset;
@@ -128,6 +146,8 @@ export function WorkspaceTabsProvider(props: {
       model.recordScrollOffset(tab, registry.get(model.resolved).tabs[tab].searchEntryOffset);
       dispatch({ type: "cancel", tab });
     },
+    reselectedAtom: model.reselected,
+    reselect: (tab: WorkspaceTab) => registry.set(model.reselected, { tab }),
   };
   return <WorkspaceTabsContext value={context}>{props.children}</WorkspaceTabsContext>;
 }

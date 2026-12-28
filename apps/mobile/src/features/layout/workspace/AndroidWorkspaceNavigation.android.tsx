@@ -157,7 +157,10 @@ export function AndroidWorkspaceNavigation(props: {
         onTabSelected={(event) => {
           Keyboard.dismiss();
           const tab = event.nativeEvent.tab;
-          if (tab !== "settings") workspace.dispatch({ type: "select", tab });
+          if (tab !== "settings") {
+            if (tab === selectedTab) workspace.reselect(tab);
+            else workspace.dispatch({ type: "select", tab });
+          }
           // Reset the root stack even when a nested settings navigator has focus.
           // The provider renders inside the root stack's layout, so the container's root state is
           // that stack's current state.

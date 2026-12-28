@@ -179,7 +179,11 @@ vi.mock("./WorkspaceTabsContext", async () => {
     WorkspaceTabsContext: Context,
     useWorkspaceTabs: () => ({ state: mocks.state, dispatch: () => undefined }),
     useWorkspaceTabControls: () =>
-      useContext(Context) ?? { dispatch: () => undefined, bottomClearance: 16 },
+      useContext(Context) ?? {
+        dispatch: () => undefined,
+        isTabActive: (tab: WorkspaceTab) => mocks.state?.selectedTab === tab,
+        bottomClearance: 16,
+      },
     useWorkspaceTabsSelector: <A>(select: (state: WorkspaceTabsState) => A) =>
       mocks.state ? select(mocks.state) : undefined,
   };
