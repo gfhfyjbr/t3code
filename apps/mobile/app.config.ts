@@ -25,6 +25,12 @@ const observeEndpointUrl = repoEnv.T3CODE_RELAY_URL?.trim()
   ? new URL("/v1/mobile/observe", repoEnv.T3CODE_RELAY_URL.trim()).toString()
   : "https://observe.invalid";
 
+// A build from a fork can take its updates from its own server, signed with its own key.
+const updatesUrl =
+  repoEnv.T3CODE_MOBILE_UPDATES_URL?.trim() ||
+  "https://u.expo.dev/d763fcb8-d37c-41ea-a773-b54a0ab4a454";
+const updatesCertificatePath = repoEnv.T3CODE_MOBILE_UPDATES_CERTIFICATE?.trim();
+
 const fromRepoRoot = (relativePath: string) => `../../${relativePath}`;
 const androidAdaptiveForeground = "./assets/android-icon-foreground.png";
 
@@ -251,9 +257,13 @@ const config: ExpoConfig = {
   userInterfaceStyle: "automatic",
   updates: {
     enabled: repoEnv.T3CODE_MOBILE_UPDATES_ENABLED !== "0",
-    url: "https://u.expo.dev/d763fcb8-d37c-41ea-a773-b54a0ab4a454",
+    url: updatesUrl,
     checkAutomatically: "ON_LOAD",
     fallbackToCacheTimeout: 0,
+    ...(updatesCertificatePath && {
+      codeSigningCertificate: updatesCertificatePath,
+      codeSigningMetadata: { keyid: "main", alg: "rsa-v1_5-sha256" },
+    }),
   },
   ios: {
     icon: variant.assets.iosIcon,
