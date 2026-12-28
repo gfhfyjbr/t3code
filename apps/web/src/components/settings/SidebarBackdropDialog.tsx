@@ -55,7 +55,6 @@ import {
   useSidebarStageBackdropVariant,
 } from "../SidebarStageBackdrop";
 import { useSidebarLayoutStyle } from "../../sidebarLayoutStyleStore";
-import { T3Wordmark } from "../T3Wordmark";
 import { Alert } from "../ui/alert";
 import { Button } from "../ui/button";
 import {
@@ -415,7 +414,8 @@ function SidebarBackdropDialogContent() {
                       previewHasBackdrop ? "text-white" : "text-foreground",
                     )}
                   >
-                    <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
+                    {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
+                    <span className="shrink-0 font-bold">{"Kou"}</span>
                     <span
                       className={previewHasBackdrop ? "text-white/70" : "text-muted-foreground"}
                     >
