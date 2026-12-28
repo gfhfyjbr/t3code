@@ -1,6 +1,6 @@
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { Board, BoardCard, BoardCardContent, BoardTask } from "@t3tools/contracts/board";
-import { BOARD_MAX_TAKEN_TASKS } from "@t3tools/contracts/board";
+import { BOARD_MAX_TAKEN_TASKS, boardPhoneLink } from "@t3tools/contracts/board";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -80,8 +80,7 @@ const make = Effect.gen(function* () {
   const { key } = yield* PhoneSignIn.PhoneSignIn;
   const t3 = yield* T3.T3;
 
-  const linkTo = (session: ThreadId) =>
-    `http://localhost:${port}/open?k=${key}&t=${encodeURIComponent(session)}`;
+  const linkTo = (session: ThreadId) => boardPhoneLink({ port, key, thread: session });
 
   const namesOf = Effect.fn("AgentCalls.namesOf")(function* (
     session: ThreadId,

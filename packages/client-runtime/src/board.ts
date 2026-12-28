@@ -1,6 +1,14 @@
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { Board, BoardServiceHello, BoardUserAction } from "@t3tools/contracts/board";
+import {
+  Board,
+  BOARD_SERVICE_FOLDER,
+  BOARD_SERVICE_PORT,
+  boardPhoneLink,
+  BoardServiceHello,
+  BoardUserAction,
+} from "@t3tools/contracts/board";
 import type { OrchestrationV2AppThreadLineage } from "@t3tools/contracts/orchestrationV2";
+import type { ProjectReadFileResult } from "@t3tools/contracts/project";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
@@ -93,3 +101,23 @@ export function sessionThreadId(
   }
   return current;
 }
+
+/** The file a phone reads through T3 Code for `threadBoardUrl`. Without the service it is missing. */
+export const BOARD_KEY_FILE = {
+  cwd: "~",
+  relativePath: `~/${BOARD_SERVICE_FOLDER}/key`,
+  allowMissing: true,
+} as const;
+
+/**
+ * The page with the graph and board of the thread's session, for a phone's in-app browser. Null
+ * without a board service on that computer.
+ */
+export const threadBoardUrl = (keyFile: ProjectReadFileResult | null, threadId: ThreadId) =>
+  keyFile === null || keyFile.exists === false
+    ? null
+    : boardPhoneLink({
+        port: BOARD_SERVICE_PORT,
+        key: keyFile.contents.trim(),
+        thread: threadId,
+      });

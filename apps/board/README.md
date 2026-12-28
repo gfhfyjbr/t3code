@@ -7,6 +7,8 @@ client as the desktop app.
 - It listens on `127.0.0.1:4199` only. The iPhone app reaches it through T3 Code's own tunnel when a
   `http://localhost:4199` link in a chat is tapped, also over T3 Connect.
 - `/open?k=<key>` signs the phone in. The key is in `~/.t3-board/key`, readable by this user only.
+- A mobile app built from this checkout has a button for it in every chat, so no link is needed. It
+  reads the key through T3 Code, which gives files only to a session with the `filesystem:read` scope.
 - Everything the client asks its T3 server for is passed on to T3 Code, which still decides who may do
   what. The service has no accounts of its own.
 

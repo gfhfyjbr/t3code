@@ -155,7 +155,9 @@ import {
 } from "../../ui/uikit.ts";
 import { BrowserPreviewScreen, useOpenBrowserPreview } from "../browser/BrowserPreviewScreen.tsx";
 import { LocalPreviewScreen } from "../browser/LocalPreviewScreen.tsx";
+import { openLocalPreview } from "../browser/openLocalPreview.ts";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat.tsx";
+import { useThreadBoardUrl } from "../browser/threadBoard.ts";
 import { DevicePreviewScreen } from "../devices/DevicePreviewScreen.tsx";
 import { ThreadFilesInspectorPane } from "../files/FilesScreen.tsx";
 import { useThreadWorkspace } from "../files/threadWorkspace.ts";
@@ -884,6 +886,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     threadId,
     enabled: deviceSupportEnabled,
   });
+  const boardUrl = useThreadBoardUrl(environmentId, threadId);
   const openBrowserPreviewScreen = useOpenBrowserPreview(environmentId, threadId);
   const openBrowserPreview = () => {
     if (canUseInspectorColumn) toggleInspectorMode("browser");
@@ -1177,6 +1180,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           },
         ]
       : []),
+    ...(boardUrl !== null && inspectorPreview === undefined
+      ? [
+          {
+            id: "board",
+            title: m(msg("Graph and board")),
+            systemImage: "point.3.connected.trianglepath.dotted",
+          },
+        ]
+      : []),
     ...(cwd === null || inspectorPreview !== undefined
       ? []
       : [
@@ -1422,6 +1434,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                       openDevicePreview();
                     } else if (id === "browser") {
                       openBrowserPreview();
+                    } else if (id === "board" && boardUrl !== null) {
+                      openLocalPreview(navigation, threadRef, boardUrl);
                     } else if (id === "git") {
                       if (canUseInspector) toggleInspectorMode("git");
                       else navigation.push("GitOverview", { environmentId, threadId });

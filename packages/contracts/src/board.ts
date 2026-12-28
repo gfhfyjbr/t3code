@@ -8,6 +8,19 @@ import { EnvironmentId, IsoDateTime, NonNegativeInt, ThreadId } from "./baseSche
 /** Loopback port of the board service on the computer that runs the T3 Code server. */
 export const BOARD_SERVICE_PORT = 4199;
 
+/** The service's folder in the home folder of its computer. The key of the phone link is in it. */
+export const BOARD_SERVICE_FOLDER = ".t3-board";
+
+/** Signs a phone in and shows it the web client; with a thread, that session's graph and board. */
+export const boardPhoneLink = (input: {
+  readonly port: number;
+  readonly key: string;
+  readonly thread?: ThreadId;
+}) => {
+  const link = `http://localhost:${input.port}/open?k=${input.key}`;
+  return input.thread === undefined ? link : `${link}&t=${encodeURIComponent(input.thread)}`;
+};
+
 /** How many tasks of one board agents may work on at the same time. */
 export const BOARD_MAX_TAKEN_TASKS = 3;
 

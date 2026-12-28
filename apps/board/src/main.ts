@@ -7,6 +7,7 @@ import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { BOARD_SERVICE_FOLDER, boardPhoneLink } from "@t3tools/contracts/board";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -61,7 +62,7 @@ const layerConfig = (input: Command.Command.Config.Infer<typeof flags>) =>
         path.resolve(Option.getOrElse(value, () => fallback));
       const t3Home = pathOr(input.t3Home, path.join(home, ".t3"));
       return BoardConfig.BoardConfig.of({
-        dataDir: pathOr(input.dataDir, path.join(home, ".t3-board")),
+        dataDir: pathOr(input.dataDir, path.join(home, BOARD_SERVICE_FOLDER)),
         port: input.port,
         webDir: pathOr(input.webDir, path.join(here, "../../web/dist")),
         t3Home,
@@ -128,7 +129,7 @@ const mcp = Command.make("mcp", flags).pipe(
 const phoneLink = Effect.gen(function* () {
   const { port } = yield* BoardConfig.BoardConfig;
   const { key } = yield* PhoneSignIn.PhoneSignIn;
-  return `http://localhost:${port}/open?k=${key}`;
+  return boardPhoneLink({ port, key });
 });
 
 const install = Command.make("install", flags).pipe(
