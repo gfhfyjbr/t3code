@@ -13,7 +13,7 @@ import { View, useWindowDimensions } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { CompactBrandTitle } from "../../../components/CompactBrandTitle";
+import { BRAND_NAME, CompactBrandTitle } from "../../../components/CompactBrandTitle";
 import { HeaderItemsWidthContext } from "../../../native/header-items-width";
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
 import {
@@ -79,7 +79,7 @@ function WorkspaceRootTitle(props: {
             <SharedSlotTitle tab={state.selectedTab} />
           ) : (
             <CompactBrandTitle
-              accessibilityLabel={gt`${{ product: "T3 Code" }}, ${{ title: tabTitle }}`}
+              accessibilityLabel={gt`${{ product: BRAND_NAME }}, ${{ title: tabTitle }}`}
               fit
             />
           )
